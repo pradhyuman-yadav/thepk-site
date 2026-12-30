@@ -19,6 +19,9 @@ const LLMChat = () => {
   const [error, setError] = useState('');
   const [isStreaming, setIsStreaming] = useState(true);
   const messagesBoxRef = useRef(null);
+  const followRef = useRef(true); // false while the visitor reads further up
+  const inputRef = useRef(null);
+  const formRef = useRef(null);
   const nextId = useRef(2);
   const request = useRef(null);
 
@@ -29,7 +32,7 @@ const LLMChat = () => {
   }, []);
 
   useEffect(() => {
-    if (messagesBoxRef.current) {
+    if (messagesBoxRef.current && followRef.current) {
       messagesBoxRef.current.scrollTop = messagesBoxRef.current.scrollHeight;
     }
   }, [messages]);
@@ -90,6 +93,10 @@ const LLMChat = () => {
     return fullText;
   };
 
+  const trackScroll = ({ currentTarget: box }) => {
+    followRef.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  };
+
   const sendMessage = async (e) => {
     e.preventDefault();
     if (!inputValue.trim() || !selectedModel || isLoading) return;
@@ -100,6 +107,8 @@ const LLMChat = () => {
       setMessages(prev => [...prev, { id, role, content, timestamp: new Date() }]);
       return id;
     };
+    followRef.current = true;
+    inputRef.current?.focus(); // the Send button is about to disappear
     add('user', prompt);
     setInputValue('');
     setIsLoading(true);
@@ -122,7 +131,11 @@ const LLMChat = () => {
       setError(err.message);
       setInputValue(current => current || prompt); // so nothing has to be typed again
     } finally {
-      if (request.current === controller) setIsLoading(false);
+      if (request.current === controller) {
+        // Stop disappears now; whoever is on it continues in the message box
+        if (formRef.current?.contains(document.activeElement)) inputRef.current?.focus();
+        setIsLoading(false);
+      }
     }
   };
 
@@ -195,7 +208,7 @@ const LLMChat = () => {
             </div>
           )}
 
-          <div className="messages-box" ref={messagesBoxRef} role="log" aria-live="polite" aria-busy={isLoading}>
+          <div className="messages-box" ref={messagesBoxRef} onScroll={trackScroll} role="log" aria-live="polite" aria-busy={isLoading}>
             {messages.map(message => (
               <div key={message.id} className={`msg msg-${message.role}`}>
                 <div className="msg-bubble">{message.content}</div>
@@ -216,8 +229,9 @@ const LLMChat = () => {
             )}
           </div>
 
-          <form onSubmit={sendMessage} className="chat-form">
+          <form onSubmit={sendMessage} className="chat-form" ref={formRef}>
             <input
+              ref={inputRef}
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}

@@ -46,7 +46,7 @@ export const formatCode = async (code, language) => {
   try {
     [prettier, ...loaded] = await Promise.all([import('prettier/standalone'), ...plugins.map((load) => load())]);
   } catch {
-    throw new Error('The formatter could not be loaded. Check your connection and try again.');
+    throw new Error('The formatter could not be loaded. Check your connection, then reload the page.');
   }
   try {
     return await prettier.format(code, { parser, plugins: loaded.map((plugin) => plugin.default ?? plugin) });

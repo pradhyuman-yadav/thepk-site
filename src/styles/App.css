@@ -2028,7 +2028,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: .75rem;
-  scroll-behavior: smooth;
 }
 
 .msg {
@@ -4232,6 +4231,10 @@ h1[tabindex="-1"]:focus {
   min-width: 0;
 }
 
+.topic-link {
+  overflow-wrap: anywhere;
+}
+
 .chat-input-field:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: -4px;
@@ -4313,6 +4316,29 @@ h1[tabindex="-1"]:focus {
   .msg-bubble {
     background: none !important;
     color: #000 !important;
+  }
+
+  /* Paper cannot scroll */
+  .art-body pre,
+  .art-body table {
+    overflow: visible;
+  }
+
+  .art-body pre,
+  .art-body pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .art-body table {
+    display: table;
+    width: 100%;
+  }
+
+  .art-body th,
+  .art-body td {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   /* The nameplate would otherwise take a sheet of its own after the content */

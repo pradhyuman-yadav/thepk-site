@@ -56,6 +56,37 @@ describe('chat', () => {
     expect(fetch.mock.calls.filter(([url]) => url.endsWith('stream'))).toHaveLength(1);
   });
 
+  it('moves focus to the message box when the pressed button disappears', async () => {
+    let finish;
+    vi.stubGlobal('fetch', vi.fn((url, init) => {
+      if (url.endsWith('models')) return Promise.resolve(Response.json({ models: [{ name: 'm' }] }));
+      return new Promise((resolve, reject) => {
+        finish = () => resolve(new Response('data: {"text":"Hi"}\n\n'));
+        init.signal.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')));
+      });
+    }));
+    render(<LLMChat />);
+    await screen.findByRole('option', { name: 'm' });
+    const box = screen.getByLabelText('Message');
+    const send = () => {
+      fireEvent.change(box, { target: { value: 'hi' } });
+      const button = screen.getByRole('button', { name: 'Send' });
+      button.focus();
+      fireEvent.click(button);
+    };
+    send();
+    expect(box).toHaveFocus();
+    const stop = await screen.findByRole('button', { name: 'Stop' });
+    stop.focus();
+    await act(async () => stop.click());
+    expect(box).toHaveFocus();
+    send();
+    (await screen.findByRole('button', { name: 'Stop' })).focus();
+    await act(async () => finish());
+    await screen.findByText('Hi');
+    await waitFor(() => expect(box).toHaveFocus());
+  });
+
   it('gives the message back when it could not be sent', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => (url.endsWith('models') ? Response.json({ models: [{ name: 'm' }] }) : Response.json({ error: 'Busy.' }, { status: 503 }))));
     render(<LLMChat />);
