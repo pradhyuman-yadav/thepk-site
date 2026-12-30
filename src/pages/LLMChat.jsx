@@ -118,7 +118,9 @@ const LLMChat = () => {
         add('assistant', await requestReply(prompt));
       }
     } catch (err) {
-      if (!controller.signal.aborted) setError(err.message);
+      if (controller.signal.aborted) return;
+      setError(err.message);
+      setInputValue(current => current || prompt); // so nothing has to be typed again
     } finally {
       if (request.current === controller) setIsLoading(false);
     }
@@ -226,11 +228,12 @@ const LLMChat = () => {
               disabled={models.length === 0}
             />
             {isLoading ? (
-              <button type="button" className="chat-send-btn" onClick={() => request.current?.abort()}>
+              // Its own key: React would otherwise turn this very button into Send during the click
+              <button key="stop" type="button" className="chat-send-btn" onClick={() => request.current?.abort()}>
                 Stop
               </button>
             ) : (
-              <button type="submit" className="chat-send-btn" disabled={!inputValue.trim() || models.length === 0}>
+              <button key="send" type="submit" className="chat-send-btn" disabled={!inputValue.trim() || models.length === 0}>
                 Send
               </button>
             )}

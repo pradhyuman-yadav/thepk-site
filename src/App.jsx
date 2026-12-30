@@ -6,7 +6,7 @@ import PageErrorBoundary from './components/PageErrorBoundary';
 import { ROUTES, preloadPage, preloadRoute } from './routes';
 import { NAV_LINKS } from './seo/siteMeta';
 import { RouteSeo } from './hooks/useSeo';
-import { wipeElement, watchForNewContent } from './utils/wordWipe';
+import { WIPE_MS, wipeElement, watchForNewContent } from './utils/wordWipe';
 import { applySkin } from './utils/skins';
 import './styles/App.css';
 import './styles/tools.css';
@@ -28,13 +28,44 @@ const scrollToHash = (hash) => {
   if (hash) document.getElementById(safeDecode(hash.slice(1)))?.scrollIntoView();
 };
 
-// Move keyboard and screen reader users to the new page's heading, unless they are already in it
-const focusHeading = (root) => {
-  if (root.contains(document.activeElement)) return;
-  const heading = root.querySelector('h1');
-  if (!heading) return;
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
+const FOCUS_FOR_MS = 15_000; // content can take this long on a bad connection
+
+/**
+ * Move keyboard and screen reader users to the new page's heading. Content that arrives later can bring
+ * the real heading, so this keeps going until then, or until the visitor does something themselves.
+ * @returns {Function} stop
+ */
+const followHeading = (root) => {
+  const before = document.activeElement; // usually the link that was used
+  let ours = null; // the heading we focused last
+  let timer = null;
+  const focusNow = () => {
+    const now = document.activeElement;
+    if (now !== document.body && now !== before && now !== ours) return stop();
+    const heading = root.querySelector('h1');
+    if (!heading || heading === now) return undefined;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    ours = heading;
+    return undefined;
+  };
+  // New content is hidden while its words wipe in, and hidden headings cannot take focus
+  const soon = () => {
+    clearTimeout(timer);
+    timer = setTimeout(focusNow, WIPE_MS + 40);
+  };
+  const observer = new MutationObserver(soon);
+  const limit = setTimeout(() => stop(), FOCUS_FOR_MS);
+  function stop() {
+    observer.disconnect();
+    clearTimeout(timer);
+    clearTimeout(limit);
+    for (const type of ['keydown', 'pointerdown']) document.removeEventListener(type, stop, true);
+  }
+  observer.observe(root, { childList: true, subtree: true });
+  for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, stop, true);
+  soon();
+  return stop;
 };
 
 // The new page replaces the old one as soon as its code is here, and its words wipe in. Later
@@ -73,11 +104,14 @@ function AnimatedRoutes() {
     scrollToHash(displayLocation.hash);
     // On a first visit the server's text is already on screen: hiding it to animate it back in
     // would only make the site look slow
-    let current = true;
+    let stopFollowing = () => {};
     if (firstRender.current) firstRender.current = false;
-    else wipeElement(root).then(() => current && focusHeading(root));
+    else {
+      stopFollowing = followHeading(root);
+      wipeElement(root);
+    }
     return () => {
-      current = false;
+      stopFollowing();
       stopWatching();
     };
   }, [displayLocation]);

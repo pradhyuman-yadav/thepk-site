@@ -136,7 +136,7 @@ export const convertNodeToHTML = (node) => {
     case 'codeBlock': {
       const codeContent = childrenToHTML(node);
       const language = String(node.attrs?.language || '').replace(/[^\w-]/g, '');
-      return `<pre><code class="language-${language}">${codeContent}</code></pre>`;
+      return `<pre tabindex="0"><code class="language-${language}">${codeContent}</code></pre>`;
     }
 
     case 'blockquote': {

@@ -32,7 +32,7 @@ describe('convertRichTextToHTML', () => {
     expect(html).toContain('<strong>bold</strong>');
     expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">link</a>');
     expect(html).toContain('<ul><li><p>one</p></li></ul>');
-    expect(html).toContain('<pre><code class="language-js">x()</code></pre>');
+    expect(html).toContain('<pre tabindex="0"><code class="language-js">x()</code></pre>');
   });
 
   it('accepts strings, localized wrappers and empty input', () => {

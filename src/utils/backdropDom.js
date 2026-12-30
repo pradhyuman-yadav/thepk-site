@@ -98,6 +98,32 @@ export function* collectBlocked(root, layer) {
   const readOrigin = () => (layer.getBoundingClientRect ? layer.getBoundingClientRect() : layer);
   let origin = readOrigin();
   const out = [];
+
+  // The visible window of the scroll boxes around an element; what is scrolled out of them blocks nothing
+  let windows = new Map();
+  const windowOf = (el) => {
+    if (!el || el === root) return null;
+    if (windows.has(el)) return windows.get(el);
+    let w = windowOf(el.parentElement);
+    const { overflowX, overflowY } = getComputedStyle(el);
+    if (/auto|scroll|hidden|clip/.test(overflowX + overflowY)) {
+      const r = el.getBoundingClientRect();
+      w = w
+        ? { left: Math.max(w.left, r.left), top: Math.max(w.top, r.top), right: Math.min(w.right, r.right), bottom: Math.min(w.bottom, r.bottom) }
+        : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    }
+    windows.set(el, w);
+    return w;
+  };
+  const visiblePart = (r, el) => {
+    const w = windowOf(el);
+    if (!w) return r;
+    return { left: Math.max(r.left, w.left), top: Math.max(r.top, w.top), right: Math.min(r.right, w.right), bottom: Math.min(r.bottom, w.bottom) };
+  };
+  const resume = () => {
+    origin = readOrigin();
+    windows = new Map();
+  };
   const pushRect = (r, pad) => {
     if (!(r.right - r.left > 0) || !(r.bottom - r.top > 0)) return;
     out.push({
@@ -119,11 +145,12 @@ export function* collectBlocked(root, layer) {
   let count = 0;
   while (walker.nextNode()) {
     range.selectNodeContents(walker.currentNode);
-    for (const r of range.getClientRects?.() || []) pushRect(r, TEXT_PAD);
+    const { parentElement } = walker.currentNode;
+    for (const r of range.getClientRects?.() || []) pushRect(visiblePart(r, parentElement), TEXT_PAD);
     count += 1;
     if (count % 150 === 0) {
       yield;
-      origin = readOrigin();
+      resume();
     }
   }
 
@@ -132,17 +159,17 @@ export function* collectBlocked(root, layer) {
   for (let i = 0; i < elements.length; i += 1) {
     if (i % 150 === 149) {
       yield;
-      origin = readOrigin();
+      resume();
     }
     const el = elements[i];
     if (el.closest(SKIP) || !isRendered(el)) continue;
     if (el.matches(SOLID)) {
-      pushRect(el.getBoundingClientRect(), BOX_PAD);
+      pushRect(visiblePart(el.getBoundingClientRect(), el.parentElement), BOX_PAD);
       continue;
     }
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.display === 'contents') continue;
-    const r = el.getBoundingClientRect();
+    const r = visiblePart(el.getBoundingClientRect(), el.parentElement);
     if (cs.display === 'list-item' && cs.listStyleType !== 'none') {
       const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4 || 20;
       pushRect({ left: r.left - MARKER, right: r.left + MARKER, top: r.top, bottom: Math.min(r.bottom, r.top + line) }, 0);

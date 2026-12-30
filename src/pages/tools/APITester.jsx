@@ -132,7 +132,7 @@ const Response = ({ response }) => {
       {tab === 'body' && !response.body && <p>The response has no body.</p>}
       {tab === 'body' && response.body && (
         <>
-          <pre className="tool-output" tabIndex={0} aria-label="Response body">
+          <pre className="tool-output" data-no-wipe="" tabIndex={0} aria-label="Response body">
             {response.body}
           </pre>
           <div className="tool-actions">

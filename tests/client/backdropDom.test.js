@@ -152,4 +152,16 @@ describe('collectBlocked while the page scrolls', () => {
     expect(blocked).toHaveLength(1);
     expect(blocked[0].right).toBe(100 + BOX_PAD);
   });
+
+  it('ignores text scrolled out of a scroll box', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<div style="overflow-y: auto"><button>a</button><button>b</button></div>';
+    document.body.appendChild(root);
+    root.firstElementChild.getBoundingClientRect = () => rect(0, 100, 200, 50);
+    const [a, b] = root.querySelectorAll('button');
+    a.getBoundingClientRect = () => rect(0, 20, 50, 20); // above the visible part
+    b.getBoundingClientRect = () => rect(0, 110, 50, 20);
+    const blocked = run(collectBlocked(root, { left: 0, top: 0 }));
+    expect(blocked.map((r) => r.top + BOX_PAD)).toEqual([110]);
+  });
 });

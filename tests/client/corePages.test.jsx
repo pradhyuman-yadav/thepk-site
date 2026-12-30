@@ -46,6 +46,27 @@ describe('chat', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
   });
 
+  it('does not send the next message when the visitor presses Stop', async () => {
+    const { box } = await start();
+    fireEvent.change(box, { target: { value: 'half a tho' } });
+    const stop = screen.getByRole('button', { name: 'Stop' });
+    await act(async () => stop.click());
+    expect(stop.isConnected).toBe(false); // a different button took its place
+    expect(box).toHaveValue('half a tho');
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith('stream'))).toHaveLength(1);
+  });
+
+  it('gives the message back when it could not be sent', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => (url.endsWith('models') ? Response.json({ models: [{ name: 'm' }] }) : Response.json({ error: 'Busy.' }, { status: 503 }))));
+    render(<LLMChat />);
+    await screen.findByRole('option', { name: 'm' });
+    const box = screen.getByLabelText('Message');
+    fireEvent.change(box, { target: { value: 'my question' } });
+    fireEvent.submit(box.closest('form'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Busy.');
+    expect(box).toHaveValue('my question');
+  });
+
   it('offers to try again when the models cannot be loaded', async () => {
     const fetchMock = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(Response.json({ models: [{ name: 'm' }] }));
     vi.stubGlobal('fetch', fetchMock);

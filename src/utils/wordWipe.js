@@ -58,20 +58,21 @@ export const splitWords = (root, visible) => {
   for (const [index, node] of nodes.entries()) {
     if (count >= MAX_WORDS) break;
     if (visible && visible[index] === false) continue;
+    const text = node.nodeValue;
     const fragment = document.createDocumentFragment();
-    for (const part of node.nodeValue.split(/(\s+)/)) {
-      if (!part) continue;
-      if (/^\s+$/.test(part)) {
-        fragment.appendChild(document.createTextNode(part));
-        continue;
-      }
+    let done = 0; // characters already copied
+    for (const { 0: word, index: at } of text.matchAll(/\S+/g)) {
+      if (count >= MAX_WORDS) break; // one text can hold thousands of words
+      if (at > done) fragment.appendChild(document.createTextNode(text.slice(done, at)));
       const span = document.createElement('span');
       span.className = 'wipe-word';
       span.style.setProperty('--wipe-edge', randomDirection());
-      span.textContent = part;
+      span.textContent = word;
       fragment.appendChild(span);
+      done = at + word.length;
       count += 1;
     }
+    if (done < text.length) fragment.appendChild(document.createTextNode(text.slice(done)));
     node.parentNode.replaceChild(fragment, node);
   }
 };
@@ -156,7 +157,7 @@ export const watchForNewContent = (root) => {
     for (const record of records) {
       record.addedNodes.forEach((node) => {
         if (node.nodeType !== 1 || 'wipeClone' in node.dataset) return;
-        if (!node.textContent.trim()) return;
+        if (!node.textContent.trim() || node.closest('[data-no-wipe]')) return;
         if (/^(TR|TD|TH|TBODY|THEAD|OPTION)$/.test(node.nodeName)) return;
         added.add(node);
       });

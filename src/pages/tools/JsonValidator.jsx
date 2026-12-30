@@ -21,7 +21,7 @@ const JsonValidator = () => {
 
   // The old result belongs to the old text
   const change = (text) => {
-    setInput(text);
+    setInput(text.replace(/^\uFEFF/, '')); // an invisible mark some editors put at the start of a file
     setResult({});
   };
 

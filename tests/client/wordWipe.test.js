@@ -44,6 +44,15 @@ describe('wipe cost', () => {
     expect(root.querySelectorAll('.wipe-word').length).toBeLessThanOrEqual(170);
     expect(root.textContent.match(/ten/g)).toHaveLength(50); // nothing lost
   });
+
+  it('keeps to the limit inside one very long text, such as an API response', () => {
+    const text = `  ${Array.from({ length: 5000 }, (_, i) => `w${i}`).join(' ')}\n`;
+    const root = html('<pre></pre>');
+    root.firstElementChild.textContent = text;
+    splitWords(root);
+    expect(root.querySelectorAll('.wipe-word').length).toBeLessThanOrEqual(160);
+    expect(root.textContent).toBe(text);
+  });
 });
 
 describe('wipeElement', () => {

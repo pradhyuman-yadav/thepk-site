@@ -37,11 +37,12 @@ const setup = async ({ limits, onStream, onModels, apiKey = KEY } = {}) => {
   const log = { error: vi.fn() };
   const chat = createChatProxy({ apiUrl, apiKey, limits, log });
   const base = await listen(async (req, res) => (await chat(req, res, req.url)) || res.writeHead(404).end());
-  const post = (body, headers = {}) =>
+  const post = (body, headers = {}, signal) =>
     fetch(`${base}/api/chat/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: typeof body === 'string' ? body : JSON.stringify(body),
+      signal,
     });
   return { base, post, seen, log };
 };
@@ -139,6 +140,17 @@ describe('chat proxy', () => {
     expect(other.status).toBe(200);
     expect(seen).toHaveLength(2);
     await Promise.all([first.body.cancel(), other.body.cancel()]);
+  });
+
+  it('accepts the next message straight after the last reply was stopped', async () => {
+    const { post, seen } = await setup({ onStream: (req, res) => res.write('data: {"text":"a"}\n\n') });
+    for (let i = 0; i < 5; i += 1) {
+      const controller = new AbortController();
+      const first = await post(ok, {}, controller.signal);
+      expect(first.status).toBe(200);
+      controller.abort();
+    }
+    expect(seen).toHaveLength(5);
   });
 
   it('counts a whole IPv6 /64 as one visitor', async () => {

@@ -8,6 +8,7 @@
  */
 
 import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isIPv6 } from 'node:net';
 
 import { SECURITY_HEADERS } from './headers.js';
@@ -20,6 +21,7 @@ export const CHAT_LIMITS = {
   windowMs: 10 * 60 * 1000,
   concurrent: 2, // replies at the same time, all visitors together
   concurrentPerVisitor: 1,
+  settleMs: 1000, // how long a visitor's stopped reply may take to close before their next one is refused
   timeoutMs: 120_000,
   modelsTtlMs: 60_000,
   modelsRetryMs: 5000, // how long a failed model lookup is remembered
@@ -198,7 +200,11 @@ export const createChatProxy = ({ apiUrl, apiKey, limits = {}, fetchImpl = fetch
       if (abort.signal.aborted) return;
 
       const key = visitorKey(clientIp(req));
-      if (active.filter((v) => v === key).length >= L.concurrentPerVisitor) {
+      const isBusy = () => active.filter((v) => v === key).length >= L.concurrentPerVisitor;
+      // Someone who stops a reply and asks again at once should not have to wait for the old one to close
+      for (let waited = 0; isBusy() && waited < L.settleMs && !abort.signal.aborted; waited += 50) await sleep(50);
+      if (abort.signal.aborted) return;
+      if (isBusy()) {
         throw new HttpError(429, 'Your last message is still being answered. Please wait for it to finish.', { 'Retry-After': '5' });
       }
       if (active.length >= L.concurrent) throw new HttpError(503, 'The chat is busy. Please try again in a moment.', { 'Retry-After': '15' });

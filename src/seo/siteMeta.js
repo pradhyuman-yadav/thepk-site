@@ -111,8 +111,14 @@ export const canonicalUrl = (path, search = '') => `${SITE_URL}${path === '/' ? 
  * Share image for an article: its featured image when that is a plain web address, otherwise the site's.
  * @param {{ title: String, featuredImage?: String }} article
  */
-export const articleImage = ({ title, featuredImage }) =>
-  /^https?:\/\//i.test(featuredImage || '') && URL.canParse(featuredImage) ? { url: new URL(featuredImage).href, alt: title } : SHARE_IMAGE;
+export const articleImage = ({ title, featuredImage }) => {
+  if (!/^https?:\/\//i.test(featuredImage || '')) return SHARE_IMAGE;
+  try {
+    return { url: new URL(featuredImage).href, alt: title };
+  } catch {
+    return SHARE_IMAGE; // not an address
+  }
+};
 
 /** Title, description and address of a topic page. */
 export const topicSeo = (topic, count) => ({
