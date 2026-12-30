@@ -8,6 +8,7 @@ import { RouteSeo } from './hooks/useSeo';
 import { wipeElement, watchForNewContent } from './utils/wordWipe';
 import { applySkin } from './utils/skins';
 import './styles/App.css';
+import './styles/tools.css';
 
 const routeKey = (location) => location.pathname + location.search;
 
