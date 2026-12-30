@@ -13,10 +13,13 @@ import {
   pageTitle,
   canonicalUrl,
   clampDescription,
+  metaTags,
+  articleImage,
+  topicSeo,
   SERVICES,
 } from '../src/seo/siteMeta.js';
 import { countCategories, getCategory, relatedArticles } from '../src/utils/categorize.js';
-import { formatArticleDate as displayDate } from '../src/utils/dates.js';
+import { formatArticleDate as displayDate, isValidDate } from '../src/utils/dates.js';
 import { INFRA_PATH, INFRA_GROUPS } from '../src/seo/infrastructure.js';
 import { DEVELOPER, CONTACT_EMAIL, UPDATED, APPS, SECTIONS, APP_FIELDS } from '../src/seo/privacy.js';
 import { FLIGHTLINE, DOWNLOAD, FACTS, ZONES, UPGRADES, PROGRESSION } from '../src/seo/flightline.js';
@@ -33,31 +36,64 @@ const esc = (value) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const xmlEsc = (value) => esc(value).replace(/&#39;/g, '&apos;');
+// XML 1.0 forbids most control characters and half surrogate pairs, even escaped: one makes a feed unreadable
+const XML_ILLEGAL = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
+const xmlEsc = (value) => esc(String(value ?? '').replace(XML_ILLEGAL, '')).replace(/&#39;/g, '&apos;');
 
 // JSON inside <script> must not be able to close the tag.
 const safeJson = (data) => JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-const jsonLd = (data) => `<script type="application/ld+json">${safeJson(data)}</script>`;
+// data-path tells the app which page this describes, so it can drop it when the visitor moves on
+const jsonLd = (path, data) => `<script type="application/ld+json" data-path="${esc(path)}">${safeJson(data)}</script>`;
 
 const LITE_FIELDS = ['id', 'title', 'summary', 'author', 'publishDate', 'readingTime', 'categories'];
 
 /** What lists need: an article without its body. The full one comes from /api/articles/:id. */
 export const liteArticle = (article) => Object.fromEntries(LITE_FIELDS.map((k) => [k, article[k]]));
 
+// Categories travel as slugs here: src/hooks/useArticles.js looks the names up again
+const packed = (article, fields = LITE_FIELDS) => ({
+  ...Object.fromEntries(fields.map((k) => [k, article[k]])),
+  categories: article.categories.map((c) => c.slug),
+});
+const HEADLINE_FIELDS = ['id', 'title', 'publishDate'];
+const HEADLINES = 60; // as many as the background takes its words from (src/utils/backdropDom.js)
+
 /**
- * Inline page data so the app renders the first page without waiting for a request. Lists ship without
- * bodies; the article being viewed ships whole. Pages that show no articles get none.
+ * Inline page data so the app renders the first page without waiting for a request. Only what that page
+ * shows, so pages do not grow with the archive:
+ *   /articles   every article, without bodies
+ *   /           the lead article, the newest headlines, and the counts
+ *   /article/x  that article in full, its related articles, the newest headlines, and the counts
+ * Other pages, and articles that do not exist, get nothing.
  */
 export const initialDataScript = (articles, path, about = null) => {
   if (path === '/about') return about ? `<script>window.__INITIAL_ABOUT__=${safeJson(about)};</script>` : '';
-  const viewing = path.match(/^\/article\/([^/]+)$/)?.[1];
-  if (path !== '/' && path !== '/articles' && !viewing) return '';
-  return `<script>window.__INITIAL_ARTICLES__=${safeJson(articles.map((a) => (a.id === viewing ? a : liteArticle(a))))};</script>`;
+  const inline = (data) => `<script>window.__INITIAL_ARTICLES__=${safeJson(data)};</script>`;
+  if (!articles.length) return '';
+  if (path === '/articles') return inline(articles.map((a) => packed(a)));
+
+  const viewingId = path.match(/^\/article\/([^/]+)$/)?.[1];
+  const viewing = viewingId && articles.find((a) => a.id === viewingId);
+  if (path !== '/' && !viewing) return '';
+  const wanted = new Set(articles.slice(0, HEADLINES));
+  if (viewing) for (const a of [viewing, ...relatedArticles(viewing, articles)]) wanted.add(a);
+  const show = (a) => {
+    if (a === viewing) return a;
+    return packed(a, path === '/' && a === articles[0] ? LITE_FIELDS : HEADLINE_FIELDS);
+  };
+  return inline({
+    path,
+    articles: articles.filter((a) => wanted.has(a)).map(show),
+    total: articles.length,
+    topics: countCategories(articles).map((c) => [c.slug, c.count]),
+  });
 };
 
 const articlePath = (a) => `/article/${a.id}`;
 const topicPath = (slug) => `/articles?topic=${encodeURIComponent(slug)}`;
-const isoDate = (d) => (d ? new Date(d).toISOString() : undefined);
+const isoDate = (d) => (isValidDate(d) ? new Date(d).toISOString() : undefined);
+const timeTag = (d) => (isValidDate(d) ? `<time datetime="${isoDate(d)}">${esc(displayDate(d))}</time>` : '');
+const countOf = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 const PERSON_ID = `${SITE_URL}/#person`;
 const WEBSITE_ID = `${SITE_URL}/#website`;
@@ -86,27 +122,16 @@ const breadcrumb = (items) => ({
 });
 
 /**
- * Build the <head> tags for a page.
+ * Build the <head> tags for a page. Takes what metaTags() takes, plus the article and JSON-LD nodes.
  */
-const headTags = ({ title, description, path, search = '', type = 'website', robots = 'index,follow,max-image-preview:large', article, image, graph = [] }) => {
-  const fullTitle = pageTitle(title);
-  const url = canonicalUrl(path, search);
+const headTags = ({ article, graph = [], ...seo }) => {
   const tags = [
-    `<title>${esc(fullTitle)}</title>`,
-    `<meta name="description" content="${esc(description)}" />`,
-    `<meta name="robots" content="${robots}" />`,
-    `<link rel="canonical" href="${esc(url)}" />`,
+    `<title>${esc(pageTitle(seo.title))}</title>`,
+    `<link rel="canonical" href="${esc(canonicalUrl(seo.path, seo.search))}" />`,
     `<link rel="alternate" type="application/rss+xml" title="${esc(SITE_NAME)}: AI news" href="${SITE_URL}/rss.xml" />`,
-    `<meta property="og:site_name" content="${esc(SITE_NAME)}" />`,
-    `<meta property="og:locale" content="en_US" />`,
-    `<meta property="og:type" content="${type}" />`,
-    `<meta property="og:title" content="${esc(fullTitle)}" />`,
-    `<meta property="og:description" content="${esc(description)}" />`,
-    `<meta property="og:url" content="${esc(url)}" />`,
-    `<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}" />`,
-    ...(image ? [`<meta property="og:image" content="${SITE_URL}${image}" />`, `<meta name="twitter:image" content="${SITE_URL}${image}" />`] : []),
-    `<meta name="twitter:title" content="${esc(fullTitle)}" />`,
-    `<meta name="twitter:description" content="${esc(description)}" />`,
+    ...metaTags(seo)
+      .filter(([, , content]) => content !== undefined)
+      .map(([attribute, name, content]) => `<meta ${attribute}="${name}" content="${esc(content)}" />`),
   ];
   if (article) {
     tags.push(`<meta property="article:published_time" content="${isoDate(article.publishDate)}" />`);
@@ -114,7 +139,7 @@ const headTags = ({ title, description, path, search = '', type = 'website', rob
     tags.push(`<meta property="article:author" content="${esc(PERSON.url)}" />`);
     article.categories.forEach((c) => tags.push(`<meta property="article:tag" content="${esc(c.label)}" />`));
   }
-  tags.push(jsonLd({ '@context': 'https://schema.org', '@graph': [...baseGraph(), ...graph] }));
+  tags.push(jsonLd(seo.path, { '@context': 'https://schema.org', '@graph': [...baseGraph(), ...graph] }));
   return tags.join('\n    ');
 };
 
@@ -130,9 +155,13 @@ const shell = (main) => `<div class="ssr-shell">
 const articleListItems = (articles) =>
   articles
     .map(
-      (a) => `<li><a href="${articlePath(a)}">${esc(a.title)}</a> <time datetime="${isoDate(a.publishDate)}">${esc(displayDate(a.publishDate))}</time><p>${esc(a.summary)}</p></li>`
+      (a) => `<li><a href="${articlePath(a)}">${esc(a.title)}</a> ${timeTag(a.publishDate)}<p>${esc(a.summary)}</p></li>`
     )
     .join('');
+
+// The article index: a page's worth with summaries, then a plain link to each older article
+const INDEX_SUMMARIES = 20;
+const articleLinks = (articles) => articles.map((a) => `<li><a href="${articlePath(a)}">${esc(a.title)}</a></li>`).join('');
 
 const topicLinks = (articles) =>
   countCategories(articles)
@@ -180,6 +209,7 @@ export const renderPage = ({ path, searchParams, articles, about = null }) => {
       description,
       path: articlePath(article),
       type: 'article',
+      image: articleImage(article),
       article,
       graph: [
         {
@@ -207,7 +237,7 @@ export const renderPage = ({ path, searchParams, articles, about = null }) => {
     const body = shell(`<article>
         <nav aria-label="Breadcrumb">${crumbs.slice(0, -1).map((c) => `<a href="${c.path}">${esc(c.name)}</a>`).join(' / ')}</nav>
         <h1>${esc(article.title)}</h1>
-        <p>By <a href="/about">${esc(article.author)}</a>, <time datetime="${isoDate(article.publishDate)}">${esc(displayDate(article.publishDate))}</time></p>
+        <p>By <a href="/about">${esc(article.author)}</a>, ${timeTag(article.publishDate)}</p>
         ${article.content}
         <p>Filed under: ${article.categories.map((c) => `<a href="${topicPath(c.slug)}">${esc(c.label)}</a>`).join(', ')}</p>
       </article>
@@ -226,17 +256,9 @@ export const renderPage = ({ path, searchParams, articles, about = null }) => {
     const known = filtered.length > 0;
     // Unknown topics fall back to the full index, matching the canonical URL
     const list = known ? filtered : articles;
-    const title = known ? `${topic.label} AI News` : route.title;
-    const description = known
-      ? `${list.length} short briefs about ${topic.label} from Pradhyuman Yadav's daily AI news.`
-      : route.description;
-    const search = known ? `?topic=${encodeURIComponent(topic.slug)}` : '';
 
     const head = headTags({
-      title,
-      description,
-      path,
-      search,
+      ...(known ? topicSeo(topic, list.length) : { ...route, path }),
       graph: [
         {
           '@type': 'Blog',
@@ -261,7 +283,7 @@ export const renderPage = ({ path, searchParams, articles, about = null }) => {
 
     const body = shell(`<h1>${esc(known ? `${topic.label} articles` : 'Articles')}</h1>
       <section><h2>Browse by topic</h2><ul>${topicLinks(articles)}</ul></section>
-      <section><h2>${list.length} articles</h2><ul>${articleListItems(list)}</ul></section>`);
+      <section><h2>${countOf(list.length, 'article')}</h2><ul>${articleListItems(list.slice(0, INDEX_SUMMARIES))}${articleLinks(list.slice(INDEX_SUMMARIES))}</ul></section>`);
     return { status: 200, head, body };
   }
 
@@ -286,7 +308,7 @@ export const renderPage = ({ path, searchParams, articles, about = null }) => {
       title: route.title,
       description: route.description,
       path,
-      image: FLIGHTLINE.feature,
+      image: route.image,
       graph: [
         {
           '@type': ['VideoGame', 'MobileApplication'],
@@ -385,14 +407,14 @@ export const renderPage = ({ path, searchParams, articles, about = null }) => {
 
 export const renderNotFound = (path) => ({
   status: 404,
-  head: headTags({ title: 'Page not found', description: 'This page does not exist.', path, robots: 'noindex,follow' }),
+  head: headTags({ title: 'Page not found', description: 'This page does not exist.', path, noindex: true }),
   body: shell(`<h1>Page not found</h1><p><a href="/articles">Browse all articles</a></p>`),
 });
 
-/** Shown for article links while the CMS has never answered: a temporary error, not a missing page. */
+/** Shown on pages made of articles while the CMS has never answered: a temporary error, not a missing page. */
 export const renderUnavailable = (path) => ({
   status: 503,
-  head: headTags({ title: 'Temporarily unavailable', description: 'This page will be back shortly.', path, robots: 'noindex,follow' }),
+  head: headTags({ title: 'Temporarily unavailable', description: 'This page will be back shortly.', path, noindex: true }),
   body: shell(`<h1>Temporarily unavailable</h1><p>Articles could not be loaded right now. Please try again in a minute.</p>`),
 });
 
@@ -490,7 +512,7 @@ Pradhyuman Yadav is an AI/Software Engineer. This site publishes a short AI news
 
 ## Articles
 
-- [All articles](${SITE_URL}/articles): ${articles.length} briefs, newest first
+- [All articles](${SITE_URL}/articles): ${countOf(articles.length, 'brief')}, newest first
 ${articles
   .slice(0, 30)
   .map((a) => `- [${a.title}](${SITE_URL}${articlePath(a)}): ${a.summary}`)
@@ -499,7 +521,7 @@ ${articles
 ## Topics
 
 ${countCategories(articles)
-  .map((c) => `- [${c.label}](${SITE_URL}${topicPath(c.slug)}): ${c.count} articles`)
+  .map((c) => `- [${c.label}](${SITE_URL}${topicPath(c.slug)}): ${countOf(c.count, 'article')}`)
   .join('\n')}
 
 ## Tools

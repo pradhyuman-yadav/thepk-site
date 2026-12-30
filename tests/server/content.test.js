@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { createCache } from '../../server/cache.js';
 import { createSquidex } from '../../server/squidex.js';
@@ -54,6 +55,57 @@ describe('createCache', () => {
     const get = createCache(load, { empty: [] });
     await Promise.all([get(), get(), get()]);
     expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a load that runs out of time', () => {
+  it('is told to stop', async () => {
+    let signal;
+    const get = createCache((s) => new Promise(() => (signal = s)), { empty: [], timeoutMs: 20, log: { error() {} } });
+    await get();
+    expect(signal.aborted).toBe(true);
+  });
+});
+
+describe('createSquidex with a broken CMS', () => {
+  const cmsWith = (page) => {
+    let pages = 0;
+    const fetchImpl = async (input, { signal }) => {
+      signal.throwIfAborted();
+      const url = new URL(input);
+      if (url.pathname.endsWith('/token')) return json({ access_token: 't', expires_in: 3600 });
+      pages += 1;
+      return json(page(Number(url.searchParams.get('$skip'))));
+    };
+    return { cms: createSquidex({ url: 'https://cms.test', clientId: 'id', clientSecret: 's3cret', fetchImpl }), count: () => pages };
+  };
+  const items = (from, n) => Array.from({ length: n }, (_, i) => ({ id: `i${from + i}` }));
+
+  it('stops when pages repeat, without duplicates', async () => {
+    const { cms, count } = cmsWith(() => ({ total: 1e6, items: items(0, 200) }));
+    expect(await cms.fetchArticles()).toHaveLength(200);
+    expect(count()).toBe(2);
+  });
+
+  it('reads on when the CMS uses smaller pages than asked for', async () => {
+    const { cms } = cmsWith((skip) => ({ total: 120, items: items(skip, Math.min(50, 120 - skip)) }));
+    expect(await cms.fetchArticles()).toHaveLength(120);
+  });
+
+  it('gives up on a list that never ends', async () => {
+    const { cms, count } = cmsWith((skip) => ({ total: 1e9, items: items(skip, 200) }));
+    await expect(cms.fetchArticles()).rejects.toThrow(/did not end/);
+    expect(count()).toBe(50);
+  });
+
+  it('stops asking once the caller has given up', async () => {
+    const stop = new AbortController();
+    const { cms, count } = cmsWith((skip) => {
+      if (skip === 400) stop.abort();
+      return { total: 1e9, items: items(skip, 200) };
+    });
+    await expect(cms.fetchArticles({ signal: stop.signal })).rejects.toThrow(/abort/i);
+    expect(count()).toBe(3);
   });
 });
 
@@ -122,5 +174,29 @@ describe('buildAboutData', () => {
     expect(data.experience[1].period).toBe('January 2024 - Present');
     expect(data.projects[0].projectUrl).toBe('#');
     expect(data.skills.Web[0].name).toBe('JS');
+  });
+
+  it('survives malformed entries', () => {
+    const data = buildAboutData({
+      about: [{ data: { SocialLinks: { iv: 'none' } } }],
+      education: [null, { data: { achievements: { iv: [null, { achievement: 'A' }] }, startDate: { iv: 'soon' } } }],
+      workexperience: [{ data: { technologies: { iv: 'JS' } } }],
+      projects: [{ data: { images: { iv: {} } } }],
+      skills: [{ data: { name: { iv: 'X' }, category: { iv: 'constructor' } } }, { data: { name: { iv: 'Y' }, category: { iv: '__proto__' } } }, null],
+    });
+    expect(data.education).toHaveLength(1);
+    expect(data.education[0]).toMatchObject({ achievements: ['A'], startDate: 'soon' });
+    expect(data.experience[0].technologies).toEqual([]);
+    expect(Object.keys(data.skills)).toEqual(['constructor', '__proto__']);
+  });
+});
+
+describe('deploy', () => {
+  it('gives the container longer to stop than the server takes to finish replies', () => {
+    const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+    const drain = Number(read('server/index.js').match(/DRAIN_MS = ([\d_]+)/)[1].replace('_', ''));
+    const grace = Number(read('docker-compose.yml').match(/stop_grace_period: (\d+)s/)[1]) * 1000;
+    expect(drain).toBeGreaterThanOrEqual(20_000);
+    expect(grace).toBeGreaterThan(drain);
   });
 });

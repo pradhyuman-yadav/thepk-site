@@ -38,8 +38,8 @@ const squidex = createSquidex({
   clientId: process.env.SQUIDEX_CLIENT_ID || 'platform:platform-cms',
   clientSecret: readSecret('SQUIDEX_CLIENT_SECRET'),
 });
-const getArticles = createCache(async () => processArticleList(await squidex.fetchArticles()), { empty: [], name: 'articles' });
-const getAbout = createCache(async () => buildAboutData(await squidex.fetchAbout()), { empty: null, name: 'about page' });
+const getArticles = createCache(async (signal) => processArticleList(await squidex.fetchArticles({ signal })), { empty: [], name: 'articles' });
+const getAbout = createCache(async (signal) => buildAboutData(await squidex.fetchAbout({ signal })), { empty: null, name: 'about page' });
 
 const handler = await createApp({
   distDir: DIST,
@@ -56,11 +56,13 @@ server.listen(PORT, '0.0.0.0', () => {
   getAbout();
 });
 
-// Finish open requests on deploy instead of cutting them off
+// Finish open requests on deploy instead of cutting them off. Most chat replies take under half a minute;
+// waiting longer would keep the site down. stop_grace_period in docker-compose.yml must be longer than this.
+const DRAIN_MS = 30_000;
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     server.close(() => process.exit(0));
     server.closeIdleConnections();
-    setTimeout(() => process.exit(0), 8000).unref();
+    setTimeout(() => process.exit(0), DRAIN_MS).unref();
   });
 }

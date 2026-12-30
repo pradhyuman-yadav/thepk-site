@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 
 import { SITE_URL } from '../src/seo/siteMeta.js';
+import { SECURITY_HEADERS, matchesEtag, pickEncoding } from './headers.js';
 import { renderPage, renderUnavailable, renderRobots, renderSitemap, renderRss, renderLlmsTxt, initialDataScript, liteArticle } from './render.js';
 
 const brotli = promisify(zlib.brotliCompress);
@@ -25,6 +26,7 @@ export const MIME = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
   '.woff2': 'font/woff2',
@@ -32,16 +34,9 @@ export const MIME = {
 };
 const TEXT = 'text/plain; charset=utf-8';
 const JSON_TYPE = MIME['.json'];
-const COMPRESSIBLE = /^(text\/|application\/(json|xml|rss\+xml)|image\/svg)/;
-
-const SECURITY_HEADERS = {
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'X-Frame-Options': 'SAMEORIGIN',
-  'Strict-Transport-Security': 'max-age=31536000',
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), payment=(), usb=(), geolocation=(self "https://dc-metro.thepk.in")',
-};
+// Sent with a 503: come back soon, and keep no copy of this answer
+const TEMPORARY = { 'Cache-Control': 'no-store', 'Retry-After': '60' };
+const COMPRESSIBLE = /^(text\/|application\/(json|xml|rss\+xml|manifest\+json)|image\/svg)/;
 
 /**
  * Only our own scripts run: bundle files, plus the inline ones carrying this response's nonce.
@@ -96,11 +91,6 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
     .join('\n    ');
   const template = files.get('/index.html').body.toString('utf8').replace('<!--seo-head-->', () => `${fontPreloads}\n    <!--seo-head-->`);
 
-  const pickEncoding = (req) => {
-    const accepts = String(req.headers['accept-encoding'] || '');
-    if (/\bbr\b/.test(accepts)) return 'br';
-    return /\bgzip\b/.test(accepts) ? 'gzip' : null;
-  };
   const compress = (encoding, body, quality) =>
     encoding === 'br'
       ? brotli(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } })
@@ -109,7 +99,7 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
   const send = async (req, res, status, body, type, extraHeaders = {}, encoded = null) => {
     const headers = { 'Content-Type': type, Vary: 'Accept-Encoding', ...SECURITY_HEADERS, ...extraHeaders };
     let payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
-    const encoding = payload.length > 1024 && COMPRESSIBLE.test(type) ? pickEncoding(req) : null;
+    const encoding = payload.length > 1024 && COMPRESSIBLE.test(type) ? pickEncoding(req.headers['accept-encoding']) : null;
     if (encoding) {
       // Static files are compressed hard once; pages are compressed quickly on every request
       if (encoded) payload = await (encoded[encoding] ??= compress(encoding, payload, 11));
@@ -129,7 +119,7 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
       'Cache-Control': pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
       ETag: file.etag,
     };
-    if (req.headers['if-none-match'] === file.etag) {
+    if (matchesEtag(req.headers['if-none-match'], file.etag)) {
       res.writeHead(304, { ...SECURITY_HEADERS, ...headers, Vary: 'Accept-Encoding' });
       return res.end();
     }
@@ -144,9 +134,8 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
       // Marks our own inline scripts. Article text cannot contain a script tag: it is escaped in richTextConverter.
       .replace(/<script(?=>)/g, () => `<script nonce="${nonce}"`);
     return send(req, res, page.status, html, MIME['.html'], {
-      'Cache-Control': 'no-cache',
       'Content-Security-Policy': contentSecurityPolicy(nonce),
-      ...(page.status === 503 ? { 'Retry-After': '60' } : {}),
+      ...(page.status === 503 ? TEMPORARY : { 'Cache-Control': 'no-cache' }),
     });
   };
 
@@ -172,9 +161,9 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
 
   const feeds = {
     '/robots.txt': { type: TEXT, build: () => renderRobots() },
-    '/sitemap.xml': { type: 'application/xml; charset=utf-8', build: renderSitemap },
-    '/rss.xml': { type: 'application/rss+xml; charset=utf-8', build: renderRss },
-    '/llms.txt': { type: TEXT, build: renderLlmsTxt },
+    '/sitemap.xml': { needsArticles: true, type: 'application/xml; charset=utf-8', build: renderSitemap },
+    '/rss.xml': { needsArticles: true, type: 'application/rss+xml; charset=utf-8', build: renderRss },
+    '/llms.txt': { needsArticles: true, type: TEXT, build: renderLlmsTxt },
   };
 
   const handle = async (req, res) => {
@@ -207,7 +196,10 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
 
     const feed = feeds[pathname];
     if (feed) {
-      return send(req, res, 200, feed.build(await getArticles()), feed.type, { 'Cache-Control': 'public, max-age=900' });
+      const articles = feed.needsArticles ? await getArticles() : [];
+      // An empty feed would tell crawlers that every article is gone
+      if (feed.needsArticles && !isReady(getArticles)) return send(req, res, 503, 'Temporarily unavailable', TEXT, TEMPORARY);
+      return send(req, res, 200, feed.build(articles), feed.type, { 'Cache-Control': 'public, max-age=900' });
     }
 
     if (path.extname(pathname)) {
@@ -216,11 +208,12 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
     }
 
     const articles = await getArticles();
-    // With no content loaded yet, an article link must not tell search engines the article is gone
-    if (pathname.startsWith('/article/') && !isReady(getArticles)) return sendPage(req, res, renderUnavailable(pathname));
+    // With no content loaded yet, search engines must not hear that an article is gone or the list is empty
+    const showsArticles = pathname === '/' || pathname === '/articles' || pathname.startsWith('/article/');
+    if (showsArticles && !isReady(getArticles)) return sendPage(req, res, renderUnavailable(pathname));
     const about = pathname === '/about' ? await getAbout() : null;
     const page = renderPage({ path: pathname, searchParams: url.searchParams, articles, about });
-    return sendPage(req, res, page, isReady(getArticles) ? initialDataScript(articles, pathname, about) : '');
+    return sendPage(req, res, page, initialDataScript(articles, pathname, about));
   };
 
   return (req, res) =>

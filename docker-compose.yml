@@ -18,6 +18,8 @@ services:
       - ${SECRETS_DIR:-/home/pradhyuman/secrets/thepk-site}:/run/secrets:ro
     # The server only reads files, so nothing in the container needs to be writable
     init: true
+    # Longer than DRAIN_MS in server/index.js, so a chat reply can finish during a deploy
+    stop_grace_period: 35s
     read_only: true
     cap_drop:
       - ALL

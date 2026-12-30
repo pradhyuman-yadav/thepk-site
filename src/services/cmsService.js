@@ -3,7 +3,11 @@
  */
 
 import { SQUIDEX_APP_NAME, SQUIDEX_URL } from './squidexClient.js';
+import { isValidDate } from '../utils/dates.js';
 import { normalizeDashes } from '../utils/richTextConverter.js';
+
+// CMS lists can hold empty entries, or be something else entirely
+const asList = (value) => (Array.isArray(value) ? value.filter((v) => v !== null && v !== undefined) : []);
 
 /**
  * Format a date string to readable format
@@ -11,14 +15,8 @@ import { normalizeDashes } from '../utils/richTextConverter.js';
  * @returns {String} Formatted date (e.g., "May 2025")
  */
 export const formatDate = (dateString) => {
-  if (!dateString) return '';
-  try {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  } catch (err) {
-    console.error('Error formatting date:', err);
-    return dateString;
-  }
+  if (!isValidDate(dateString)) return typeof dateString === 'string' ? dateString : '';
+  return new Date(dateString).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 };
 
 /**
@@ -44,7 +42,7 @@ const convertAssetToUrl = (assetData) => {
     if (assetData.length === 0) return null;
     assetData = assetData[0];
   }
-  if (typeof assetData === 'string' && assetData.startsWith('http')) {
+  if (typeof assetData === 'string' && /^https?:\/\//i.test(assetData)) {
     return assetData;
   }
   if (typeof assetData === 'object' && assetData?.id) {
@@ -104,7 +102,7 @@ export const transformAboutData = (squidexData) => {
     phone: squidexData.data?.phone?.iv || '',
     email: squidexData.data?.email?.iv || '',
     bio: squidexData.data?.bio?.iv || '',
-    socialLinks: (squidexData.data?.SocialLinks?.iv || []).map((link) => ({ ...link, url: normalizeUrl(link.url) || '#' })),
+    socialLinks: asList(squidexData.data?.SocialLinks?.iv).map((link) => ({ ...link, url: normalizeUrl(link.url) || '#' })),
     profileImage: convertAssetToUrl(squidexData.data?.profileImage?.iv),
     resumeFile: convertAssetToUrl(squidexData.data?.resumeFile?.iv)
   };
@@ -116,22 +114,14 @@ export const transformAboutData = (squidexData) => {
  * @returns {Array} Transformed education data
  */
 export const transformEducation = (items) => {
-  if (!Array.isArray(items)) return [];
-
-  return [...items]
+  return asList(items)
     .sort((a, b) => (a.data?.displayOrder?.iv || 0) - (b.data?.displayOrder?.iv || 0))
     .map(item => {
       // Extract achievements - they are objects with 'achievement' property
-      const achievementsArray = item.data?.achievements?.iv || [];
-      const achievements = Array.isArray(achievementsArray)
-        ? achievementsArray.map(a => a.achievement || a)
-        : [];
+      const achievements = asList(item.data?.achievements?.iv).map(a => a.achievement || a);
 
       // Extract coursework - they are objects with 'course' property
-      const courseworkArray = item.data?.relevantCoursework?.iv || [];
-      const relevantCoursework = Array.isArray(courseworkArray)
-        ? courseworkArray.map(c => c.course || c)
-        : [];
+      const relevantCoursework = asList(item.data?.relevantCoursework?.iv).map(c => c.course || c);
 
       return {
         degree: item.data?.degree?.iv || '',
@@ -154,18 +144,13 @@ export const transformEducation = (items) => {
  * @returns {Array} Transformed experience data
  */
 export const transformWorkExperience = (items) => {
-  if (!Array.isArray(items)) return [];
-
-  return [...items]
+  return asList(items)
     .sort((a, b) => (a.data?.displayOrder?.iv || 0) - (b.data?.displayOrder?.iv || 0))
     .map(item => {
       const endDate = item.data?.isCurrent?.iv ? 'Present' : item.data?.endDate?.iv;
 
       // Extract achievements - they are objects with 'achievement' property
-      const achievementsArray = item.data?.achievements?.iv || [];
-      const achievements = Array.isArray(achievementsArray)
-        ? achievementsArray.map(a => a.achievement || a)
-        : [];
+      const achievements = asList(item.data?.achievements?.iv).map(a => a.achievement || a);
 
       return {
         role: item.data?.role?.iv || '',
@@ -176,7 +161,7 @@ export const transformWorkExperience = (items) => {
         location: item.data?.location?.iv || '',
         description: item.data?.description?.iv || '',
         achievements: achievements,
-        technologies: item.data?.technologies?.iv || [],
+        technologies: asList(item.data?.technologies?.iv),
         isCurrent: item.data?.isCurrent?.iv || false
       };
     });
@@ -188,9 +173,7 @@ export const transformWorkExperience = (items) => {
  * @returns {Array} Transformed projects data
  */
 export const transformProjects = (items) => {
-  if (!Array.isArray(items)) return [];
-
-  return [...items]
+  return asList(items)
     .sort((a, b) => (a.data?.displayOrder?.iv || 0) - (b.data?.displayOrder?.iv || 0))
     .map(item => {
       const endDate = item.data?.endDate?.iv || item.data?.startDate?.iv;
@@ -200,11 +183,11 @@ export const transformProjects = (items) => {
         shortDescription: item.data?.shortDescription?.iv || '',
         fullDescription: item.data?.fullDescription?.iv || '',
         thumbnail: convertAssetToUrl(item.data?.thumbnail?.iv),
-        images: (item.data?.images?.iv || []).map(convertAssetToUrl).filter(Boolean),
+        images: asList(item.data?.images?.iv).map(convertAssetToUrl).filter(Boolean),
         projectUrl: normalizeUrl(item.data?.projectUrl?.iv) || '#',
         githubUrl: normalizeUrl(item.data?.githubUrl?.iv) || '#',
-        technologies: item.data?.technologies?.iv || [],
-        highlights: item.data?.highlights?.iv || [],
+        technologies: asList(item.data?.technologies?.iv),
+        highlights: asList(item.data?.highlights?.iv),
         startDate: formatDate(item.data?.startDate?.iv),
         endDate: formatDate(endDate),
         isFeatured: item.data?.isFeatured?.iv || false,
@@ -219,17 +202,13 @@ export const transformProjects = (items) => {
  * @returns {Object} Skills grouped by category
  */
 export const transformSkills = (items) => {
-  if (!Array.isArray(items)) return {};
+  const byCategory = new Map(); // not an object: a category named "constructor" is only a name
 
-  const skillsByCategory = {};
+  asList(items).forEach(item => {
+    const category = String(item.data?.category?.iv || 'Other');
+    if (!byCategory.has(category)) byCategory.set(category, []);
 
-  items.forEach(item => {
-    const category = item.data?.category?.iv || 'Other';
-    if (!skillsByCategory[category]) {
-      skillsByCategory[category] = [];
-    }
-
-    skillsByCategory[category].push({
+    byCategory.get(category).push({
       name: item.data?.name?.iv || '',
       category: category,
       proficiencyLevel: item.data?.proficiencyLevel?.iv || 'Intermediate',
@@ -240,11 +219,9 @@ export const transformSkills = (items) => {
   });
 
   // Sort skills within each category by displayOrder
-  Object.keys(skillsByCategory).forEach(category => {
-    skillsByCategory[category].sort((a, b) => a.displayOrder - b.displayOrder);
-  });
+  byCategory.forEach(skills => skills.sort((a, b) => a.displayOrder - b.displayOrder));
 
-  return skillsByCategory;
+  return Object.fromEntries(byCategory);
 };
 
 // Apply the house dash style to every string (CMS text can contain em dashes)

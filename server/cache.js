@@ -3,7 +3,7 @@
  * while a fresh one loads in the background. If the CMS fails, the last good copy keeps being served.
  *
  * @template T
- * @param {() => Promise<T>} load
+ * @param {(signal: AbortSignal) => Promise<T>} load - should stop when the signal says it has run out of time
  * @param {{ empty: T, name?: string, ttlMs?: number, retryMs?: number, timeoutMs?: number, log?: object, now?: () => number }} options
  * @returns {(() => Promise<T>) & { ready: () => boolean }} `ready()` is false until the first successful load
  */
@@ -14,11 +14,16 @@ export const createCache = (load, { empty, name = 'content', ttlMs = 5 * 60 * 10
   let inflight = null;
 
   const refresh = () => {
+    if (inflight) return inflight;
+    const abort = new AbortController();
     let timer;
-    inflight ??= Promise.race([
-      Promise.resolve().then(load),
+    inflight = Promise.race([
+      Promise.resolve(abort.signal).then(load),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('timed out')), timeoutMs);
+        timer = setTimeout(() => {
+          reject(new Error('timed out'));
+          abort.abort();
+        }, timeoutMs);
       }),
     ])
       .then((next) => {

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   renderPage,
@@ -11,13 +12,14 @@ import {
   HOME_HEADLINE,
 } from '../../server/render.js';
 import { processArticleList } from '../../src/utils/richTextConverter.js';
-import { STATIC_ROUTES } from '../../src/seo/siteMeta.js';
+import { relatedArticles } from '../../src/utils/categorize.js';
+import { SHARE_IMAGE, STATIC_ROUTES } from '../../src/seo/siteMeta.js';
 import { rawArticles } from '../fixtures/articles.js';
 
 const articles = processArticleList(rawArticles);
 const page = (path, search = '') => renderPage({ path, searchParams: new URLSearchParams(search), articles });
 const jsonLd = (head) =>
-  [...head.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  [...head.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
 const types = (head) => jsonLd(head).flatMap((d) => d['@graph'].map((g) => g['@type']));
 const canonical = (head) => head.match(/<link rel="canonical" href="([^"]+)"/)[1];
 const title = (head) => head.match(/<title>([^<]*)<\/title>/)[1];
@@ -131,13 +133,39 @@ describe('feeds', () => {
 });
 
 describe('initialDataScript', () => {
-  it('ships every article without bodies except the one being viewed', () => {
-    const script = initialDataScript(articles, '/article/a-meta');
-    const data = JSON.parse(script.match(/__INITIAL_ARTICLES__=(.*);<\/script>/)[1]);
-    expect(data).toHaveLength(articles.length);
-    expect(data.find((a) => a.id === 'a-meta').content).toContain('Meta launched');
-    expect(data.filter((a) => a.content)).toHaveLength(1);
-    expect(data[0]).toHaveProperty('categories');
+  const inlined = (script) => JSON.parse(script.match(/__INITIAL_ARTICLES__=(.*);<\/script>/)[1]);
+  const archive = (n) => processArticleList(Array.from({ length: n }, (_, i) => ({ ...rawArticles[i % 8], id: `b${i}` })));
+
+  it('sends an article page that article, its related ones and the counts', () => {
+    const data = inlined(initialDataScript(articles, '/article/a-meta'));
+    expect(data.path).toBe('/article/a-meta');
+    expect(data.total).toBe(articles.length);
+    expect(data.topics).toContainEqual(['meta', 1]);
+    expect(data.articles.find((a) => a.id === 'a-meta').content).toContain('Meta launched');
+    expect(data.articles.filter((a) => a.content || a.summary)).toHaveLength(1);
+    const ids = data.articles.map((a) => a.id);
+    for (const a of relatedArticles(articles.find((x) => x.id === 'a-meta'), articles)) expect(ids).toContain(a.id);
+  });
+
+  it('gives the article index every article, and other or missing pages none', () => {
+    const list = inlined(initialDataScript(articles, '/articles'));
+    expect(list).toHaveLength(articles.length);
+    expect(list.every((a) => a.summary && !a.content)).toBe(true);
+    for (const p of ['/tools', '/article/nope', '/nope']) expect(initialDataScript(articles, p), p).toBe('');
+  });
+
+  it('does not grow with the archive on the home page and on articles', () => {
+    const [small, large] = [archive(100), archive(1000)];
+    for (const p of ['/', '/article/b0']) {
+      const [a, b] = [small, large].map((list) => initialDataScript(list, p).length);
+      expect(b, p).toBeLessThan(a * 1.1);
+      expect(b, p).toBeLessThan(20_000);
+      expect(inlined(initialDataScript(large, p)).total).toBe(1000);
+    }
+    // Old articles stay linked for crawlers, without their summaries
+    const body = renderPage({ path: '/articles', searchParams: new URLSearchParams(), articles: large }).body;
+    expect(body.match(/<a href="\/article\//g)).toHaveLength(1000);
+    expect(body.match(/<time /g)).toHaveLength(20);
   });
 
   it('cannot break out of its script tag', () => {
@@ -184,5 +212,53 @@ describe('privacy policy', () => {
     for (const a of APPS) expect(p.body).toContain(`<article id="${a.id}">`);
     expect(p.body).toContain(`mailto:${CONTACT_EMAIL}`);
     expect(renderSitemap(articles)).toContain('<loc>https://thepk.in/privacy</loc>');
+  });
+});
+
+describe('share image', () => {
+  const image = (head) => head.match(/<meta property="og:image" content="([^"]*)"/)[1];
+  const withImage = (featuredImage) =>
+    renderPage({
+      path: '/article/x',
+      searchParams: new URLSearchParams(),
+      articles: processArticleList([{ ...rawArticles[0], id: 'x', data: { ...rawArticles[0].data, featuredImage: { iv: featuredImage } } }]),
+    }).head;
+
+  it('is on every page, with its size, and is a real PNG of that size', () => {
+    for (const p of ['/', '/articles', '/about', '/tools/qr-generator', '/article/a-openai', '/nope']) {
+      const { head } = page(p);
+      expect(image(head), p).toBe('https://thepk.in/og-image.png');
+      expect(head).toContain('<meta property="og:image:width" content="1200" />');
+      expect(head).toContain('<meta name="twitter:card" content="summary_large_image" />');
+      expect(head).toContain('<meta name="twitter:image" content="https://thepk.in/og-image.png" />');
+    }
+    const png = readFileSync(new URL(`../../public${SHARE_IMAGE.url}`, import.meta.url));
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([SHARE_IMAGE.width, SHARE_IMAGE.height]);
+  });
+
+  it("is the article's own picture when that is a web address", () => {
+    const head = withImage(['https://cdn.test/a b.png?x="1"']);
+    expect(image(head)).toBe('https://cdn.test/a%20b.png?x=%221%22');
+    expect(head).not.toContain('og:image:width');
+    expect(image(withImage('http'))).toMatch(/^https:\/\/squidex\.thepk\.in\/api\/assets\//);
+    expect(image(withImage('https://'))).toBe('https://thepk.in/og-image.png');
+  });
+});
+
+describe('odd content', () => {
+  it('keeps feeds readable when a title has control characters or half an emoji', () => {
+    const odd = processArticleList([{ ...rawArticles[0], data: { ...rawArticles[0].data, title: { iv: 'A\u000bB\ud83d C\uffff \u{1F600}' } } }]);
+    const xml = renderRss(odd);
+    expect(xml).toContain('<title>AB C \u{1F600}</title>');
+    expect(xml.isWellFormed()).toBe(true);
+    // eslint-disable-next-line no-control-regex
+    expect(xml).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/);
+  });
+
+  it('counts one article as one', () => {
+    const { head, body } = page('/articles', 'topic=meta');
+    expect(head).toContain('content="1 short brief about Meta from');
+    expect(body).toContain('<h2>1 article</h2>');
+    expect(renderLlmsTxt(articles)).toMatch(/topic=meta\): 1 article\n/);
   });
 });

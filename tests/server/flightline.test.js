@@ -8,7 +8,7 @@ import { rawArticles } from '../fixtures/articles.js';
 const articles = processArticleList(rawArticles);
 const page = (path) => renderPage({ path, searchParams: new URLSearchParams(), articles });
 const jsonLd = (head) =>
-  [...head.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  [...head.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
 
 describe('flightline page (server)', () => {
   it('has VideoGame structured data, a share image and crawlable content', () => {
@@ -24,9 +24,10 @@ describe('flightline page (server)', () => {
     expect(p.body).toContain('href="/privacy#flightline"');
   });
 
-  it('leaves other pages with the plain card and no image', () => {
+  it('gives other pages the site share image', () => {
     const home = page('/');
-    expect(home.head).not.toContain('og:image');
-    expect(home.head).toContain('<meta name="twitter:card" content="summary" />');
+    expect(home.head).not.toContain('/flightline/');
+    expect(home.head).toContain('<meta property="og:image" content="https://thepk.in/og-image.png" />');
+    expect(home.head).toContain('<meta name="twitter:card" content="summary_large_image" />');
   });
 });
