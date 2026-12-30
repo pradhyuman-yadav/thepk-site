@@ -15,7 +15,7 @@ describe('formatArticleDate', () => {
   it('formats in US Pacific time so late-evening posts keep their local date', () => {
     expect(formatArticleDate('2026-09-22T06:03:29Z')).toBe('September 21, 2026');
     expect(formatArticleDate('2026-09-22T12:00:00Z')).toBe('September 22, 2026');
-    expect(formatArticleDate(null)).toBe('');
+    for (const none of [null, undefined, '', 'soon', {}]) expect(formatArticleDate(none)).toBe('');
   });
 });
 

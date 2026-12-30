@@ -7,16 +7,25 @@
  *   POST /api/chat/stream   { model, prompt } -> Server-Sent Events, passed through from the backend
  */
 
+import { once } from 'node:events';
+import { isIPv6 } from 'node:net';
+
+import { SECURITY_HEADERS } from './headers.js';
+
 export const CHAT_LIMITS = {
   promptChars: 2000,
   bodyBytes: 16 * 1024,
   perVisitor: 10, // prompts per window
   total: 60, // prompts per window, all visitors together
   windowMs: 10 * 60 * 1000,
-  concurrent: 2,
+  concurrent: 2, // replies at the same time, all visitors together
+  concurrentPerVisitor: 1,
   timeoutMs: 120_000,
   modelsTtlMs: 60_000,
+  modelsRetryMs: 5000, // how long a failed model lookup is remembered
 };
+const UNAVAILABLE = 'The chat is not available right now.';
+const MAX_DISCARD = 20 * 1024 * 1024;
 
 class HttpError extends Error {
   constructor(status, message, headers = {}) {
@@ -32,16 +41,39 @@ export const clientIp = (req) => {
   return forwarded || req.socket?.remoteAddress || 'unknown';
 };
 
-const readBody = async (req, maxBytes) => {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > maxBytes) throw new HttpError(413, 'Message is too long.');
-    chunks.push(chunk);
+/**
+ * Who a limit applies to. An IPv6 visitor usually owns a whole /64 and can pick a new address in it for
+ * every request, so the /64 counts as one visitor. Ports are dropped: some proxies add them.
+ * @param {String} ip
+ */
+export const visitorKey = (ip) => {
+  const address = ip.replace(/^\[(.*)\](:\d+)?$/, '$1').replace(/^(\d+(?:\.\d+){3}):\d+$/, '$1').replace(/%.*$/, '');
+  if (!isIPv6(address)) return address;
+  const [head, tail] = new URL(`http://[${address}]`).hostname.slice(1, -1).split('::');
+  const start = head ? head.split(':') : [];
+  const end = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? start : [...start, ...Array(8 - start.length - end.length).fill('0'), ...end];
+  // ::ffff:a.b.c.d is an IPv4 address written as IPv6
+  if (groups.slice(0, 5).every((g) => g === '0') && groups[5] === 'ffff') {
+    return groups.slice(6).flatMap((g) => [parseInt(g, 16) >> 8, parseInt(g, 16) & 255]).join('.');
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return `${groups.slice(0, 4).join(':')}::/64`;
 };
+
+const readBody = (req, maxBytes) =>
+  new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= maxBytes) chunks.push(chunk);
+      // The rest is read and dropped, so the visitor gets the answer instead of a broken connection
+      else if (size > MAX_DISCARD) req.destroy();
+      else reject(new HttpError(413, 'Message is too long.'));
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
 
 /**
  * @param {{ apiUrl?: string, apiKey?: string, limits?: object, fetchImpl?: typeof fetch, now?: () => number, log?: object }} options
@@ -49,12 +81,13 @@ const readBody = async (req, maxBytes) => {
  */
 export const createChatProxy = ({ apiUrl, apiKey, limits = {}, fetchImpl = fetch, now = Date.now, log = console } = {}) => {
   const L = { ...CHAT_LIMITS, ...limits };
-  const visits = new Map(); // ip -> timestamps inside the window
+  const visits = new Map(); // visitor -> timestamps inside the window
   let all = [];
-  let active = 0;
-  let models = { at: -Infinity, names: [] };
+  const active = []; // one entry per running reply: its visitor
+  let models = { until: -Infinity, names: [], error: null };
+  let modelsRequest = null;
 
-  const takeSlot = (ip) => {
+  const countVisit = (visitor) => {
     const since = now() - L.windowMs;
     all = all.filter((t) => t > since);
     for (const [key, times] of visits) {
@@ -62,39 +95,57 @@ export const createChatProxy = ({ apiUrl, apiKey, limits = {}, fetchImpl = fetch
       if (recent.length) visits.set(key, recent);
       else visits.delete(key);
     }
-    const mine = visits.get(ip) || [];
+    const mine = visits.get(visitor) || [];
     const retry = (times) => ({ 'Retry-After': String(Math.max(1, Math.ceil((times[0] - since) / 1000))) });
     if (mine.length >= L.perVisitor) throw new HttpError(429, 'Too many messages. Please try again in a few minutes.', retry(mine));
     if (all.length >= L.total) throw new HttpError(429, 'The chat is busy. Please try again in a few minutes.', retry(all));
-    visits.set(ip, [...mine, now()]);
+    visits.set(visitor, [...mine, now()]);
     all.push(now());
   };
 
-  const getModels = async () => {
-    if (now() - models.at < L.modelsTtlMs) return models.names;
+  const loadModels = async () => {
     const response = await fetchImpl(`${apiUrl}/api/llm/models`, {
       headers: { 'x-api-key': apiKey },
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) throw new Error(`models: backend returned ${response.status}`);
     const data = await response.json();
-    models = { at: now(), names: (data.models || []).map((m) => m.name) };
+    return (data.models || []).map((m) => m.name);
+  };
+
+  // One lookup at a time, shared by everyone who asks. A failure is remembered too, but only briefly.
+  const getModels = async () => {
+    if (now() >= models.until) {
+      modelsRequest ??= loadModels()
+        .then((names) => {
+          models = { until: now() + L.modelsTtlMs, names, error: null };
+        })
+        .catch((err) => {
+          log.error('Chat proxy:', err.message); // details stay in the server log
+          models = { until: now() + L.modelsRetryMs, names: [], error: new HttpError(502, UNAVAILABLE) };
+        })
+        .finally(() => {
+          modelsRequest = null;
+        });
+      await modelsRequest;
+    }
+    if (models.error) throw models.error;
     return models.names;
   };
 
   const sendJson = (req, res, status, data, headers = {}) => {
     const body = JSON.stringify(data);
     res.writeHead(status, {
+      ...SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Length': Buffer.byteLength(body),
       'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
       ...headers,
     });
     res.end(req.method === 'HEAD' ? undefined : body);
   };
 
-  const stream = async (req, res) => {
+  const readInput = async (req) => {
     // JSON only: other sites cannot send this from a visitor's browser without a CORS preflight
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Expected JSON.');
     let input;
@@ -107,38 +158,63 @@ export const createChatProxy = ({ apiUrl, apiKey, limits = {}, fetchImpl = fetch
     const prompt = typeof input?.prompt === 'string' ? input.prompt.trim() : '';
     if (!prompt) throw new HttpError(400, 'Message is empty.');
     if (prompt.length > L.promptChars) throw new HttpError(413, `Message is too long. The limit is ${L.promptChars} characters.`);
-    if (!(await getModels()).includes(input.model)) throw new HttpError(400, 'Unknown model.');
-    if (active >= L.concurrent) throw new HttpError(503, 'The chat is busy. Please try again in a moment.', { 'Retry-After': '15' });
-    takeSlot(clientIp(req));
+    return { model: input.model, prompt };
+  };
 
-    active += 1;
+  const reply = async (res, input, abort) => {
+    const upstream = await fetchImpl(`${apiUrl}/api/llm/stream`, {
+      method: 'POST',
+      headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...input, stream: true }),
+      signal: abort.signal,
+    });
+    if (!upstream.ok || !upstream.body) throw new Error(`stream: backend returned ${upstream.status}`);
+    // A proxy's error page, not a reply. Other types pass: the backend does not promise to label its stream.
+    const type = upstream.headers.get('content-type') || '';
+    if (/\b(html|xml)\b/i.test(type)) throw new Error(`stream: backend sent ${type}`);
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no',
+    });
+    for await (const chunk of upstream.body) {
+      // Read no faster than the visitor does
+      if (!res.write(chunk)) await once(res, 'drain', { signal: abort.signal });
+    }
+    res.end();
+  };
+
+  const stream = async (req, res) => {
+    // Listens from the start, so a visitor who leaves at any point never costs a reply
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), L.timeoutMs);
-    const onClose = () => abort.abort(); // visitor left: stop generating
+    const onClose = () => abort.abort();
     res.on('close', onClose);
+    let timer;
+    let visitor = null;
     try {
-      const upstream = await fetchImpl(`${apiUrl}/api/llm/stream`, {
-        method: 'POST',
-        headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: input.model, prompt, stream: true }),
-        signal: abort.signal,
-      });
-      if (!upstream.ok || !upstream.body) throw new Error(`stream: backend returned ${upstream.status}`);
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'X-Accel-Buffering': 'no',
-        'X-Content-Type-Options': 'nosniff',
-      });
-      for await (const chunk of upstream.body) res.write(chunk);
-      res.end();
+      const input = await readInput(req);
+      if (!(await getModels()).includes(input.model)) throw new HttpError(400, 'Unknown model.');
+      if (abort.signal.aborted) return;
+
+      const key = visitorKey(clientIp(req));
+      if (active.filter((v) => v === key).length >= L.concurrentPerVisitor) {
+        throw new HttpError(429, 'Your last message is still being answered. Please wait for it to finish.', { 'Retry-After': '5' });
+      }
+      if (active.length >= L.concurrent) throw new HttpError(503, 'The chat is busy. Please try again in a moment.', { 'Retry-After': '15' });
+      countVisit(key);
+      active.push(key);
+      visitor = key;
+
+      timer = setTimeout(() => abort.abort(), L.timeoutMs);
+      await reply(res, input, abort);
     } catch (err) {
       if (!res.headersSent) throw err;
       if (!res.destroyed) res.end(`data: ${JSON.stringify({ error: 'The reply was cut short.' })}\n\n`);
     } finally {
       clearTimeout(timer);
       res.off('close', onClose);
-      active -= 1;
+      if (visitor !== null) active.splice(active.indexOf(visitor), 1);
     }
   };
 
@@ -148,14 +224,14 @@ export const createChatProxy = ({ apiUrl, apiKey, limits = {}, fetchImpl = fetch
     try {
       const allowed = isModels ? ['GET', 'HEAD'] : ['POST'];
       if (!allowed.includes(req.method)) throw new HttpError(405, 'Method Not Allowed', { Allow: allowed.join(', ') });
-      if (!apiUrl || !apiKey) throw new HttpError(503, 'The chat is not available right now.');
+      if (!apiUrl || !apiKey) throw new HttpError(503, UNAVAILABLE);
       if (isModels) sendJson(req, res, 200, { models: (await getModels()).map((name) => ({ name })) });
       else await stream(req, res);
     } catch (err) {
       const known = err instanceof HttpError;
-      if (!known) log.error('Chat proxy:', err.message); // details stay in the server log
+      if (!known && !res.destroyed) log.error('Chat proxy:', err.message); // details stay in the server log
       if (!res.headersSent && !res.destroyed) {
-        sendJson(req, res, known ? err.status : 502, { error: known ? err.message : 'The chat is not available right now.' }, known ? err.headers : {});
+        sendJson(req, res, known ? err.status : 502, { error: known ? err.message : UNAVAILABLE }, known ? err.headers : {});
       }
     }
     return true;

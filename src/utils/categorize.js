@@ -40,7 +40,8 @@ export const CATEGORIES = [
   { slug: 'industry', label: 'Industry', kind: 'topic', patterns: [] },
 ];
 
-const BY_SLUG = Object.fromEntries(CATEGORIES.map((c) => [c.slug, c]));
+// Maps, not plain objects: a CMS tag such as "constructor" must not find something on the prototype
+const BY_SLUG = new Map(CATEGORIES.map((c) => [c.slug, c]));
 export const FALLBACK_TOPIC = 'industry';
 
 export const slugify = (value) =>
@@ -53,7 +54,7 @@ export const slugify = (value) =>
  */
 export const getCategory = (slug) => {
   if (!slug) return null;
-  const known = BY_SLUG[slug];
+  const known = BY_SLUG.get(slug);
   if (known) return { slug: known.slug, label: known.label, kind: known.kind };
   return { slug, label: slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), kind: 'topic' };
 };
@@ -70,11 +71,12 @@ const countMatches = (patterns, text) =>
  */
 // A CMS tag that matches a built-in label (e.g. "Policy & Safety") joins that category instead of
 // creating a near-duplicate slug
-const BY_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.label.toLowerCase(), c.slug]));
-const tagToSlug = (tag) => BY_LABEL[tag.trim().toLowerCase()] || slugify(tag);
+const BY_LABEL = new Map(CATEGORIES.map((c) => [c.label.toLowerCase(), c.slug]));
+const tagToSlug = (tag) => BY_LABEL.get(tag.trim().toLowerCase()) || slugify(tag);
 
 export const categorizeArticle = ({ title = '', text = '', tags = [] }) => {
-  if (tags.length) return [...new Set(tags.map(tagToSlug))].map((slug) => getCategory(slug)).filter(Boolean);
+  const tagged = [...new Set(tags.map(tagToSlug))].map((slug) => getCategory(slug)).filter(Boolean);
+  if (tagged.length) return tagged;
 
   const body = text.slice(0, 2000);
   const scored = CATEGORIES.filter((c) => c.patterns.length)

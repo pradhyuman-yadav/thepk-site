@@ -6,6 +6,7 @@
 
 import { SQUIDEX_URL, SQUIDEX_APP_NAME } from '../services/squidexClient.js';
 import { categorizeArticle } from './categorize.js';
+import { isValidDate } from './dates.js';
 
 const escapeHtml = (value) =>
   String(value ?? '')
@@ -41,12 +42,10 @@ export const convertRichTextToHTML = (contentObj) => {
     return convertRichTextToHTML(contentObj.iv);
   }
 
-  if (contentObj.type === 'doc' && contentObj.content) {
-    return contentObj.content.map(convertNodeToHTML).join('');
-  }
-
-  return '';
+  return contentObj.type === 'doc' ? childrenToHTML(contentObj) : '';
 };
+
+const childrenToHTML = (node) => (Array.isArray(node.content) ? node.content.map(convertNodeToHTML).join('') : '');
 
 /**
  * Converts a single rich text node to HTML
@@ -58,15 +57,15 @@ export const convertNodeToHTML = (node) => {
 
   switch (node.type) {
     case 'paragraph': {
-      const paragraphContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const paragraphContent = childrenToHTML(node);
       return `<p>${paragraphContent}</p>`;
     }
 
     case 'text': {
       let text = escapeHtml(node.text);
-      if (node.marks) {
+      if (Array.isArray(node.marks)) {
         node.marks.forEach(mark => {
-          switch (mark.type) {
+          switch (mark?.type) {
             case 'bold':
               text = `<strong>${text}</strong>`;
               break;
@@ -92,22 +91,22 @@ export const convertNodeToHTML = (node) => {
     }
 
     case 'bulletList': {
-      const listItems = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const listItems = childrenToHTML(node);
       return `<ul>${listItems}</ul>`;
     }
 
     case 'orderedList': {
-      const orderedItems = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const orderedItems = childrenToHTML(node);
       return `<ol>${orderedItems}</ol>`;
     }
 
     case 'listItem': {
-      const itemContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const itemContent = childrenToHTML(node);
       return `<li>${itemContent}</li>`;
     }
 
     case 'heading': {
-      const headingContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const headingContent = childrenToHTML(node);
       // The page title is the only h1
       const level = Math.min(6, Math.max(2, Number(node.attrs?.level) || 2));
       return `<h${level}>${headingContent}</h${level}>`;
@@ -135,13 +134,13 @@ export const convertNodeToHTML = (node) => {
       return '<br>';
 
     case 'codeBlock': {
-      const codeContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const codeContent = childrenToHTML(node);
       const language = String(node.attrs?.language || '').replace(/[^\w-]/g, '');
       return `<pre><code class="language-${language}">${codeContent}</code></pre>`;
     }
 
     case 'blockquote': {
-      const quoteContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const quoteContent = childrenToHTML(node);
       return `<blockquote>${quoteContent}</blockquote>`;
     }
 
@@ -149,31 +148,28 @@ export const convertNodeToHTML = (node) => {
       return '<hr>';
 
     case 'table': {
-      const tableContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const tableContent = childrenToHTML(node);
       return `<table style="width: 100%; border-collapse: collapse; margin: 1rem 0;">${tableContent}</table>`;
     }
 
     case 'tableRow': {
-      const rowContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const rowContent = childrenToHTML(node);
       return `<tr>${rowContent}</tr>`;
     }
 
     case 'tableCell': {
-      const cellContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const cellContent = childrenToHTML(node);
       return `<td style="border: 1px solid var(--border-color); padding: 0.5rem;">${cellContent}</td>`;
     }
 
     case 'tableHeader': {
-      const headerContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
+      const headerContent = childrenToHTML(node);
       return `<th style="border: 1px solid var(--border-color); padding: 0.5rem; font-weight: bold;">${headerContent}</th>`;
     }
 
     default:
       // Handle unknown node types gracefully
-      if (node.content) {
-        return node.content.map(convertNodeToHTML).join('');
-      }
-      return '';
+      return childrenToHTML(node);
   }
 };
 
@@ -192,7 +188,7 @@ const convertAssetToUrl = (assetData) => {
   }
 
   // If it's already a URL, return it
-  if (typeof assetData === 'string' && assetData.startsWith('http')) {
+  if (typeof assetData === 'string' && /^https?:\/\//i.test(assetData)) {
     return assetData;
   }
 
@@ -209,6 +205,9 @@ const convertAssetToUrl = (assetData) => {
   return null;
 };
 
+// Text fields as text: an object here would crash the page that prints it
+const asText = (value) => (typeof value === 'string' || typeof value === 'number' ? String(value) : '');
+
 /**
  * Process article data from Squidex API to standard format
  * @param {Object} rawArticle - Raw article from API
@@ -216,10 +215,11 @@ const convertAssetToUrl = (assetData) => {
  */
 export const processArticleData = (rawArticle) => {
   const content = normalizeDashes(convertRichTextToHTML(rawArticle.data?.content?.iv)) || 'No content available';
-  const title = normalizeDashes(rawArticle.data?.title?.iv) || 'Untitled';
-  const excerpt = normalizeDashes(rawArticle.data?.excerpt?.iv || '');
+  const title = normalizeDashes(asText(rawArticle.data?.title?.iv)) || 'Untitled';
+  const excerpt = normalizeDashes(asText(rawArticle.data?.excerpt?.iv));
   const tags = [rawArticle.data?.tags?.iv || []].flat(2).filter((t) => typeof t === 'string' && t.trim());
   const text = htmlToPlainText(content);
+  const dates = [rawArticle.data?.publishDate?.iv, rawArticle.lastModified, rawArticle.created];
 
   return {
     id: rawArticle.id,
@@ -228,15 +228,15 @@ export const processArticleData = (rawArticle) => {
     excerpt,
     // Excerpt when the CMS has one, otherwise the opening of the article. Used for cards and meta descriptions.
     summary: excerpt || truncateWords(text, 32),
-    author: rawArticle.data?.author?.iv || 'Unknown',
-    publishDate: rawArticle.data?.publishDate?.iv || rawArticle.lastModified || rawArticle.created,
-    slug: rawArticle.data?.slug?.iv || '',
+    author: asText(rawArticle.data?.author?.iv) || 'Unknown',
+    publishDate: dates.find(isValidDate) ?? null,
+    slug: asText(rawArticle.data?.slug?.iv),
     tags,
     categories: categorizeArticle({ title, text, tags }),
     featuredImage: convertAssetToUrl(rawArticle.data?.featuredImage?.iv),
     status: rawArticle.data?.status?.iv || rawArticle.status || 'draft',
     created: rawArticle.created,
-    lastModified: rawArticle.lastModified,
+    lastModified: isValidDate(rawArticle.lastModified) ? rawArticle.lastModified : null,
     // Additional metadata for complete display
     wordCount: countWords(content),
     readingTime: estimateReadingTime(content)
@@ -244,14 +244,28 @@ export const processArticleData = (rawArticle) => {
 };
 
 /**
- * Process and sort a list of raw articles, newest first.
+ * Process and sort a list of raw articles, newest first. An item that cannot be read is left out and
+ * logged, so one bad entry in the CMS never hides the others.
  * @param {Array} rawArticles - Raw items from the Squidex blog schema
+ * @param {{ error: Function }} log
  * @returns {Array} Processed articles
+ * @throws {Error} when there are items but none can be read (callers then keep their last good copy)
  */
-export const processArticleList = (rawArticles) =>
-  rawArticles
-    .map(processArticleData)
-    .sort((a, b) => new Date(b.publishDate) - new Date(a.publishDate));
+export const processArticleList = (rawArticles, log = console) => {
+  const articles = rawArticles.flatMap((raw, i) => {
+    try {
+      const article = processArticleData(raw);
+      if (typeof article.id !== 'string' || !article.id) throw new Error('it has no id');
+      if (!article.publishDate) throw new Error('it has no readable date');
+      return [article];
+    } catch (err) {
+      log.error(`Skipped article ${raw?.id ?? `at position ${i}`}:`, err.message);
+      return [];
+    }
+  });
+  if (rawArticles.length && !articles.length) throw new Error('no article could be read');
+  return articles.sort((a, b) => new Date(b.publishDate) - new Date(a.publishDate));
+};
 
 /**
  * Replace em and en dashes with a plain hyphen (house style bans them in visible text).

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   convertRichTextToHTML,
   normalizeDashes,
@@ -92,5 +92,56 @@ describe('processArticleData', () => {
     const dates = list.map((a) => new Date(a.publishDate).getTime());
     expect(dates).toEqual([...dates].sort((x, y) => y - x));
     expect(list[0].id).toBe('a-openai');
+  });
+});
+
+describe('malformed CMS items', () => {
+  const [good] = rawArticles;
+  const like = (id, data, extra = {}) => ({ ...good, id, ...extra, data: { ...good.data, ...data } });
+
+  it('keeps every readable article and logs the ones it leaves out', () => {
+    const log = { error: vi.fn() };
+    const list = processArticleList(
+      [
+        ...rawArticles,
+        null,
+        like('number', { title: { iv: 2026 } }),
+        like('content', { content: { iv: { type: 'doc', content: 'oops' } } }),
+        like('marks', { content: { iv: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hi', marks: 'bold' }, null] }] } } }),
+        like('tag', { tags: { iv: ['constructor', '__proto__'] } }),
+        like('author', { author: { iv: { name: 'x' } } }),
+        like(undefined, {}),
+      ],
+      log
+    );
+    const byId = new Map(list.map((a) => [a.id, a]));
+    expect(list).toHaveLength(rawArticles.length + 5);
+    expect(byId.get('number').title).toBe('2026');
+    expect(byId.get('marks').content).toBe('<p>Hi</p>');
+    expect(byId.get('tag').categories.map((c) => c.slug)).toEqual(['constructor', 'proto']);
+    expect(byId.get('author').author).toBe('Unknown');
+    expect(log.error).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to another date, and leaves out an article that has none', () => {
+    const log = { error: vi.fn() };
+    const list = processArticleList(
+      [
+        like('soon', { publishDate: { iv: 'soon' } }),
+        like('bad-modified', { publishDate: { iv: '2026-01-02T00:00:00Z' } }, { lastModified: 'x' }),
+        like('none', { publishDate: { iv: 'soon' } }, { lastModified: 'x', created: undefined }),
+      ],
+      log
+    );
+    expect(list.map((a) => [a.id, a.publishDate, a.lastModified])).toEqual([
+      ['soon', good.lastModified, good.lastModified],
+      ['bad-modified', '2026-01-02T00:00:00Z', null],
+    ]);
+    expect(log.error).toHaveBeenCalledWith('Skipped article none:', 'it has no readable date');
+  });
+
+  it('fails when nothing can be read, so the last good copy stays', () => {
+    expect(() => processArticleList([null], { error() {} })).toThrow('no article could be read');
+    expect(processArticleList([])).toEqual([]);
   });
 });

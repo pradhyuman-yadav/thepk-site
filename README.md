@@ -1,62 +1,50 @@
-# React Dashboard Website with Squidex CMS
+# thepk.in
 
-A minimal dashboard-style React application with A4 page design, black & white theme, and Squidex CMS integration.
+Personal site of Pradhyuman Yadav: daily AI news briefs, browser-based developer tools, an About page and a chat with a self-hosted language model. React 19 and Vite in the browser, a small Node server with no dependencies of its own in production.
 
-## Features
+The server (`server/`) serves the build, writes the title, description, share tags and readable text of each page into its HTML, and builds the sitemap, RSS feed and `llms.txt`. It is also the only part that talks to the Squidex CMS and the language model. The browser gets content from `/api/articles`, `/api/about` and `/api/chat/*` on the same site.
 
-- **A4 Page Style**: Clean, document-like layout with shadow effects
-- **Black & White Theme**: Monochromatic design with dark mode toggle
-- **Squidex Integration**: Ready for Squidex headless CMS integration
-- **Responsive Design**: Works on desktop, tablet, and mobile devices
-- **Clean Navigation**: Home, Articles, Categories, and About pages
-- **Typography**: Times New Roman serif font for document-like feel
+## Run
 
-## Getting Started
+Needs Node 22 or newer.
 
-1. Install dependencies:
-   ```bash
-   npm install
-   ```
+```bash
+npm ci
+npm run dev      # http://localhost:3001, with /api requests sent to the live site
+```
 
-2. Configure your Squidex settings in `.env`:
-   ```
-   VITE_SQUIDEX_APP_NAME=your-app-name
-   VITE_SQUIDEX_CLIENT_ID=your-client-id
-   VITE_SQUIDEX_CLIENT_SECRET=your-client-secret
-   VITE_SQUIDEX_URL=https://cloud.squidex.io
-   ```
+To run the production server locally:
 
-3. Start the development server:
-   ```bash
-   npm run dev
-   ```
+```bash
+npm run build
+npm start        # http://localhost:3001
+```
 
-## Squidex Setup
+Without a CMS secret the server still starts. Pages made of articles then answer 503.
 
-1. Create a Squidex account at [cloud.squidex.io](https://cloud.squidex.io)
-2. Create a new app in Squidex
-3. Define an "articles" schema with fields:
-   - `title` (String)
-   - `content` (String/Rich Text)
-   - `author` (String)
-4. Create a client in Settings > Clients
-5. Note the Client ID and Client Secret
-6. Add these to your `.env` file
+## Settings
 
-## Project Structure
+All settings are read by the server when it starts. None are needed to build.
 
-- `src/components/` - Reusable React components
-- `src/pages/` - Page components for routing
-- `src/services/` - Squidex API integration
-- `src/contexts/` - React context providers
-- `src/styles/` - CSS styles with A4 page design
+| Name | Purpose |
+| --- | --- |
+| `SQUIDEX_CLIENT_SECRET_FILE` | Path of the file that holds the CMS client secret |
+| `SQUIDEX_CLIENT_ID`, `SQUIDEX_URL` | CMS client and address, if not the defaults |
+| `LLM_API_URL` | Address of the language model backend. The chat is off without it |
+| `LLM_API_KEY_FILE` | Path of the file that holds the backend's key |
+| `PORT` | Port to listen on, 3001 by default |
 
-## Design Features
+Secrets are files on the server, mounted read-only into the container. Never put one in this repository, and never in a variable that starts with `VITE_`: Vite can copy those into the code every visitor downloads.
 
-- **A4 Page Layout**: 210mm × 297mm with shadow effects
-- **Black & White Theme**: Pure monochromatic design
-- **Typography**: Times New Roman for document-like appearance
-- **Responsive**: Adapts to different screen sizes
-- **Print Ready**: Optimized for printing
+## Test
 
-## Built by Pradhyuman
+```bash
+npm test         # Vitest: server, shared code and pages
+npm run lint
+```
+
+Tests use fixtures and stand-in back ends, so they need no network and no secrets.
+
+## Deploy
+
+A push to `main` runs lint, tests and a build in GitHub Actions. If all pass, a webhook tells Portainer to rebuild the container from `docker-compose.yml`. The container listens on 3001 and is published on host port 3012 (`HOST_PORT` changes it). The folder with the secret files is `SECRETS_DIR`, and must contain `squidex_client_secret` and `llm_api_key`.

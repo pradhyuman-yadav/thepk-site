@@ -1,6 +1,6 @@
 // @vitest-environment node
 import http from 'node:http';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -43,7 +43,7 @@ beforeAll(async () => {
   await writeFile(path.join(dist, 'index.html'), INDEX);
   await writeFile(path.join(dist, 'assets', 'app.js'), 'console.log("app");'.repeat(100));
   await writeFile(path.join(dist, 'assets', 'playfair-display-latin-900-normal-abc.woff2'), 'font');
-  await writeFile(path.join(dist, 'favicon.svg'), '<svg/>');
+  await cp(new URL('../../public', import.meta.url), dist, { recursive: true });
   const articles = processArticleList(rawArticles);
   const handler = await createApp({ distDir: dist, getArticles: async () => articles, getAbout: async () => ABOUT });
   server = http.createServer(handler);
@@ -170,6 +170,35 @@ describe('security and content', () => {
     expect(again.body).toBe('');
   });
 
+  it('understands every form of If-None-Match', async () => {
+    const { etag } = (await request('/assets/app.js')).headers;
+    const status = async (value) => (await request('/assets/app.js', { headers: { 'if-none-match': value } })).status;
+    for (const value of [`W/${etag}`, `"other", ${etag}`, `"other",W/${etag}`, '*']) expect(await status(value), value).toBe(304);
+    for (const value of ['"other"', etag.slice(1, -1), '']) expect(await status(value), value).toBe(200);
+  });
+
+  it('does not use an encoding the browser refuses', async () => {
+    const encoding = async (value) => (await request('/assets/app.js', { headers: { 'accept-encoding': value } })).headers['content-encoding'];
+    expect(await encoding('br;q=0, gzip;q=0')).toBeUndefined();
+    expect(await encoding('br;q=0, gzip')).toBe('gzip');
+    expect(await encoding('gzip;q=0.5, br;q=0.1')).toBe('br');
+    expect(await encoding('identity')).toBeUndefined();
+  });
+
+  it('serves the icons and the manifest with the right types', async () => {
+    const types = { '/favicon.ico': 'image/x-icon', '/apple-touch-icon.png': 'image/png', '/og-image.png': 'image/png', '/site.webmanifest': 'application/manifest+json; charset=utf-8' };
+    for (const [p, type] of Object.entries(types)) {
+      const res = await request(p);
+      expect(res.status, p).toBe(200);
+      expect(res.headers['content-type'], p).toBe(type);
+    }
+    for (const { src } of JSON.parse((await request('/site.webmanifest')).body).icons) expect((await request(src)).status, src).toBe(200);
+    const index = await readFile(new URL('../../index.html', import.meta.url), 'utf8');
+    for (const [, href] of index.matchAll(/<link rel="[^"]*(?:icon|manifest)" (?:type="[^"]*" )?href="([^"]+)"/g)) {
+      expect((await request(href)).status, href).toBe(200);
+    }
+  });
+
   it('never redirects to another site', async () => {
     for (const p of ['//evil.test/', '///evil.test/x/', '/%5Cevil.test/']) {
       const res = await request(p);
@@ -187,7 +216,15 @@ describe('security and content', () => {
     expect(page.headers.get('retry-after')).toBe('60');
     expect((await at('/api/articles')).status).toBe(503);
     expect((await at('/api/about')).status).toBe(503);
-    expect((await at('/')).status).toBe(200);
+    for (const p of ['/', '/articles', '/sitemap.xml', '/rss.xml', '/llms.txt']) {
+      const res = await at(p);
+      expect(res.status, p).toBe(503);
+      expect(res.headers.get('retry-after'), p).toBe('60');
+      expect(res.headers.get('cache-control'), p).toBe('no-store');
+    }
+    expect(await (await at('/articles')).text()).toContain('noindex,follow');
+    // What does not depend on articles keeps working
+    for (const p of ['/tools', '/robots.txt', '/healthz']) expect((await at(p)).status, p).toBe(200);
     down.closeAllConnections();
     await new Promise((r) => down.close(r));
   });

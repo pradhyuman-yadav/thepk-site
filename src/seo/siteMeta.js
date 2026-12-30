@@ -1,5 +1,5 @@
 /**
- * Site-wide SEO metadata, shared by the React app (src/hooks/useSeo.js) and the Node server (server/index.js).
+ * Site-wide SEO metadata, shared by the React app (src/hooks/useSeo.js) and the Node server (server/render.js).
  */
 
 export const SITE_URL = 'https://thepk.in';
@@ -7,6 +7,9 @@ export const SITE_NAME = 'Pradhyuman Yadav';
 export const DEFAULT_TITLE = 'Pradhyuman Yadav: AI/Software Engineer';
 export const DEFAULT_DESCRIPTION =
   'Daily AI news briefs, developer tools, and notes on self-hosted AI infrastructure by Pradhyuman Yadav, AI/Software Engineer.';
+
+// Shown when a link to the site is shared, unless the page has its own picture
+export const SHARE_IMAGE = { url: '/og-image.png', width: 1200, height: 630, alt: 'Pradhyuman Yadav: daily AI news briefs at thepk.in' };
 
 export const PERSON = {
   name: 'Pradhyuman Yadav',
@@ -65,6 +68,7 @@ export const STATIC_ROUTES = {
   '/flightline': {
     title: 'Flightline: Endless Flight Game for Android',
     description: 'Flightline is an endless arcade flyer for Android: steer a jet through six weather zones, dodge storms and lightning. No ads, plays offline.',
+    image: { url: '/flightline/feature-1024x500.png', width: 1024, height: 500, alt: 'Flightline: a jet flying through stormy weather' },
   },
   '/privacy': {
     title: 'App Privacy Policy',
@@ -102,3 +106,47 @@ export const clampDescription = (text, max = 160) => {
  * Absolute canonical URL for a path and optional query string.
  */
 export const canonicalUrl = (path, search = '') => `${SITE_URL}${path === '/' ? '/' : path}${search}`;
+
+/**
+ * Share image for an article: its featured image when that is a plain web address, otherwise the site's.
+ * @param {{ title: String, featuredImage?: String }} article
+ */
+export const articleImage = ({ title, featuredImage }) =>
+  /^https?:\/\//i.test(featuredImage || '') && URL.canParse(featuredImage) ? { url: new URL(featuredImage).href, alt: title } : SHARE_IMAGE;
+
+/** Title, description and address of a topic page. */
+export const topicSeo = (topic, count) => ({
+  title: `${topic.label} AI News`,
+  description: `${count} short ${count === 1 ? 'brief' : 'briefs'} about ${topic.label} from Pradhyuman Yadav's daily AI news.`,
+  path: '/articles',
+  search: `?topic=${encodeURIComponent(topic.slug)}`,
+});
+
+/**
+ * Every <meta> tag that changes from page to page, as [attribute, name, content]. The server prints them
+ * and the browser updates them, so both always agree.
+ * @param {{title?: String, description?: String, path: String, search?: String, type?: String, image?: Object, noindex?: Boolean}} seo
+ */
+export const metaTags = ({ title, description, path, search = '', type = 'website', image = SHARE_IMAGE, noindex = false }) => {
+  const fullTitle = pageTitle(title);
+  const imageUrl = new URL(image.url, SITE_URL).href;
+  return [
+    ['name', 'description', description],
+    ['name', 'robots', noindex ? 'noindex,follow' : 'index,follow,max-image-preview:large'],
+    ['property', 'og:site_name', SITE_NAME],
+    ['property', 'og:locale', 'en_US'],
+    ['property', 'og:type', type],
+    ['property', 'og:title', fullTitle],
+    ['property', 'og:description', description],
+    ['property', 'og:url', canonicalUrl(path, search)],
+    ['property', 'og:image', imageUrl],
+    ['property', 'og:image:width', image.width],
+    ['property', 'og:image:height', image.height],
+    ['property', 'og:image:alt', image.alt],
+    ['name', 'twitter:card', 'summary_large_image'],
+    ['name', 'twitter:title', fullTitle],
+    ['name', 'twitter:description', description],
+    ['name', 'twitter:image', imageUrl],
+    ['name', 'twitter:image:alt', image.alt],
+  ];
+};

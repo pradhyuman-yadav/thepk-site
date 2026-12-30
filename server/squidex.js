@@ -6,6 +6,7 @@
 import { SQUIDEX_APP_NAME, SQUIDEX_URL } from '../src/services/squidexClient.js';
 
 const PAGE_SIZE = 200; // Squidex's default maximum per request
+const MAX_PAGES = 50; // far more than the site has; stops a CMS that never says it is done
 const ABOUT_SCHEMAS = ['about', 'education', 'workexperience', 'projects', 'skills'];
 
 export const createSquidex = ({
@@ -19,8 +20,9 @@ export const createSquidex = ({
   let token = { value: null, expires: 0 };
   let pending = null;
 
-  const request = async (path, options) => {
-    const response = await fetchImpl(`${url}${path}`, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  const request = async (path, { signal, ...options }) => {
+    const limit = AbortSignal.timeout(timeoutMs);
+    const response = await fetchImpl(`${url}${path}`, { ...options, signal: signal ? AbortSignal.any([signal, limit]) : limit });
     if (!response.ok) {
       const error = new Error(`Squidex ${path.split('?')[0]} returned ${response.status}`);
       error.status = response.status;
@@ -51,8 +53,8 @@ export const createSquidex = ({
     return pending;
   };
 
-  const getContent = async (path) => {
-    const send = async () => request(path, { headers: { Authorization: `Bearer ${await getToken()}` } });
+  const getContent = async (path, signal) => {
+    const send = async () => request(path, { signal, headers: { Authorization: `Bearer ${await getToken()}` } });
     try {
       return await send();
     } catch (err) {
@@ -62,21 +64,28 @@ export const createSquidex = ({
     }
   };
 
-  /** Every published item of a schema, across pages. */
-  const fetchItems = async (schema) => {
+  /** Every published item of a schema, across pages. Ends even if the CMS repeats pages or miscounts. */
+  const fetchItems = async (schema, { signal } = {}) => {
     if (!clientId || !clientSecret) throw new Error('Squidex credentials are not set');
-    const items = [];
-    for (;;) {
-      const data = await getContent(`/api/content/${SQUIDEX_APP_NAME}/${schema}?$top=${PAGE_SIZE}&$skip=${items.length}`);
-      items.push(...(data.items || []));
-      if (!data.items?.length || items.length >= (data.total ?? 0)) return items;
+    const items = new Map();
+    let skip = 0;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      signal?.throwIfAborted();
+      const data = await getContent(`/api/content/${SQUIDEX_APP_NAME}/${schema}?$top=${PAGE_SIZE}&$skip=${skip}`, signal);
+      const batch = data.items || [];
+      const before = items.size;
+      for (const [i, item] of batch.entries()) items.set(item?.id ?? `no-id-${skip + i}`, item);
+      skip += batch.length;
+      // An item can move to the next page while we read, so repeats are dropped; a page of only repeats is the end
+      if (items.size === before || skip >= (data.total ?? 0)) return [...items.values()];
     }
+    throw new Error(`Squidex ${schema} did not end after ${MAX_PAGES} pages`);
   };
 
   return {
     fetchItems,
-    fetchArticles: () => fetchItems('blog'),
+    fetchArticles: (options) => fetchItems('blog', options),
     // All or nothing: a page with half of someone's history missing is worse than the last good copy
-    fetchAbout: async () => Object.fromEntries(await Promise.all(ABOUT_SCHEMAS.map(async (s) => [s, await fetchItems(s)]))),
+    fetchAbout: async (options) => Object.fromEntries(await Promise.all(ABOUT_SCHEMAS.map(async (s) => [s, await fetchItems(s, options)]))),
   };
 };
