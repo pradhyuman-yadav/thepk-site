@@ -75,7 +75,7 @@ export const sendRequest = async ({ url, method, headers, params, body }) => {
       time: Math.round(performance.now() - startedAt),
     };
   } catch {
-    if (navigator.onLine === false) throw new Error('You are offline. Connect to the internet and try again.');
+    if (globalThis.navigator?.onLine === false) throw new Error('You are offline. Connect to the internet and try again.');
     throw new Error(
       'The browser blocked this request or could not reach the server, and does not say which. Most often the API does not allow calls from other websites (CORS); such an API only works from a server or a terminal. Otherwise, check the address.'
     );

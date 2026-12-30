@@ -60,7 +60,7 @@ export const generateTotp = async (secret, timeMs = Date.now(), digits = 6, peri
   const counter = new DataView(new ArrayBuffer(8));
   counter.setBigUint64(0, BigInt(Math.floor(timeMs / 1000 / period)));
   const key = await crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: algorithm }, false, ['sign']);
-  const hash = new DataView(await crypto.subtle.sign('HMAC', key, counter.buffer));
+  const hash = new DataView(await crypto.subtle.sign('HMAC', key, counter));
   const offset = hash.getUint8(hash.byteLength - 1) & 15;
   return String((hash.getUint32(offset) & 0x7fffffff) % 10 ** digits).padStart(digits, '0');
 };
