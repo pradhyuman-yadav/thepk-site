@@ -3,6 +3,8 @@ import Articles from './pages/Articles';
 import SingleArticle from './pages/SingleArticle';
 import NotFound from './pages/NotFound';
 import { lazyPage } from './utils/lazyPage';
+import { loadArticle } from './hooks/useArticles';
+import { loadAbout } from './hooks/useAboutPage';
 
 /**
  * Every page. The article pages ship in the main bundle because most visits start there; the rest
@@ -36,3 +38,11 @@ const byPath = new Map(ROUTES.map((r) => [r.path, r.Page]));
 
 /** Load a page's code ahead of time. Never rejects: the page itself reports a failed load. */
 export const preloadRoute = (pathname) => Promise.resolve(byPath.get(pathname)?.preload?.()).catch(() => {});
+
+/** Load a page's code and its content ahead of time, when a visitor is about to open it. */
+export const preloadPage = (pathname) => {
+  const article = pathname.match(/^\/article\/([^/]+)$/);
+  if (article) loadArticle(decodeURIComponent(article[1])).catch(() => {});
+  if (pathname === '/about') loadAbout().catch(() => {});
+  return preloadRoute(pathname);
+};

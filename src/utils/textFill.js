@@ -175,30 +175,6 @@ export const drawFill = (ctx, placed, ink, offsetY = 0) => {
   }
 };
 
-export const EDGES = ['left', 'right', 'top', 'bottom'];
-
-/**
- * The visible part of a word box during a wipe. `fraction` 0 = hidden, 1 = whole box.
- * The edge is where the wipe starts: 'left' reveals left to right, 'top' top to bottom, etc.
- * Wiping out uses the same edge with a falling fraction, so the word retreats toward that edge.
- * @param {{x:number,y:number,w:number,h:number}} box
- * @param {'left'|'right'|'top'|'bottom'} edge
- * @param {number} fraction
- */
-export const clipRegion = (box, edge, fraction) => {
-  const f = Math.max(0, Math.min(1, fraction));
-  switch (edge) {
-    case 'right':
-      return { x: box.x + box.w * (1 - f), y: box.y, w: box.w * f, h: box.h };
-    case 'top':
-      return { x: box.x, y: box.y, w: box.w, h: box.h * f };
-    case 'bottom':
-      return { x: box.x, y: box.y + box.h * (1 - f), w: box.w, h: box.h * f };
-    default:
-      return { x: box.x, y: box.y, w: box.w * f, h: box.h };
-  }
-};
-
 /**
  * A different word that fits entirely inside an existing word's box (same position and rotation),
  * so swapping it in can never overlap a neighbour. Tries random words from the largest size that
@@ -230,6 +206,3 @@ export const pickReplacement = (old, words, measure, random, sizes = DEFAULT_SIZ
   }
   return null;
 };
-
-/** Ease used for wipes, matching the CSS cubic-bezier(0.16, 1, 0.3, 1) closely enough. */
-export const easeOutQuart = (t) => 1 - (1 - Math.max(0, Math.min(1, t))) ** 4;

@@ -36,6 +36,16 @@ describe('splitWords', () => {
   });
 });
 
+describe('wipe cost', () => {
+  it('stays short and animates a limited number of words', () => {
+    expect(WIPE_MS).toBeLessThanOrEqual(250);
+    const root = html(Array.from({ length: 50 }, () => '<p>one two three four five six seven eight nine ten</p>').join(''));
+    splitWords(root);
+    expect(root.querySelectorAll('.wipe-word').length).toBeLessThanOrEqual(170);
+    expect(root.textContent.match(/ten/g)).toHaveLength(50); // nothing lost
+  });
+});
+
 describe('wipeElement', () => {
   beforeEach(() => {
     // jsdom has no layout; pretend elements are rendered
@@ -48,12 +58,12 @@ describe('wipeElement', () => {
   it('lays a word-split clone over the element, then removes it and restores the element', async () => {
     vi.useFakeTimers();
     const el = html('<h1 id="t">Hello world</h1>').firstElementChild;
-    const done = wipeElement(el, 'in');
+    const done = wipeElement(el);
     const clone = el.nextElementSibling;
     expect(clone).not.toBeNull();
     expect(clone.hasAttribute('data-wipe-clone')).toBe(true);
     expect(clone.getAttribute('aria-hidden')).toBe('true');
-    expect(clone.classList.contains('wipe-in')).toBe(true);
+    expect(clone.classList.contains('wipe-layer')).toBe(true);
     expect(clone.id).toBe('');
     expect(clone.querySelectorAll('.wipe-word')).toHaveLength(2);
     expect(el.style.visibility).toBe('hidden');
@@ -66,21 +76,11 @@ describe('wipeElement', () => {
     expect(el.style.visibility).toBe('');
   });
 
-  it('keeps the element hidden after a wipe-out (it is about to be replaced)', async () => {
-    vi.useFakeTimers();
-    const el = html('<p>Bye</p>').firstElementChild;
-    const done = wipeElement(el, 'out');
-    expect(el.nextElementSibling.classList.contains('wipe-out')).toBe(true);
-    vi.advanceTimersByTime(WIPE_MS + 50);
-    await done;
-    expect(el.style.visibility).toBe('hidden');
-  });
-
   it('does nothing when the visitor prefers reduced motion', async () => {
     const original = window.matchMedia;
     window.matchMedia = (q) => ({ ...original(q), matches: q.includes('reduce') });
     const el = html('<p>Still</p>').firstElementChild;
-    await wipeElement(el, 'in');
+    await wipeElement(el);
     expect(el.nextElementSibling).toBeNull();
     expect(el.style.visibility).toBe('');
     window.matchMedia = original;
@@ -88,7 +88,7 @@ describe('wipeElement', () => {
 
   it('replaces iframes in the clone so embeds do not reload', () => {
     const el = html('<div><iframe src="about:blank"></iframe><p>text</p></div>').firstElementChild;
-    wipeElement(el, 'in');
+    wipeElement(el);
     expect(el.nextElementSibling.querySelector('iframe')).toBeNull();
     expect(el.querySelector('iframe')).not.toBeNull();
   });

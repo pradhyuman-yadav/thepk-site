@@ -2,10 +2,26 @@ import { useState, useEffect } from 'react';
 import { fetchJson } from '../utils/api';
 
 let cached = null;
+let inflight = null;
+
+/** Load the About data once, sharing a request that is already on its way. */
+export const loadAbout = () => {
+  if (cached) return Promise.resolve(cached);
+  inflight ??= fetchJson('/api/about')
+    .then((data) => {
+      cached = data;
+      return data;
+    })
+    .finally(() => {
+      inflight = null;
+    });
+  return inflight;
+};
 
 /** Test helper: forget the loaded About data. */
 export const resetAboutCache = () => {
   cached = null;
+  inflight = null;
 };
 
 /**
@@ -22,11 +38,8 @@ export const useAboutPage = () => {
   useEffect(() => {
     if (!state.loading) return undefined;
     let active = true;
-    fetchJson('/api/about')
-      .then((data) => {
-        cached = data;
-        if (active) setState({ data, loading: false, error: null });
-      })
+    loadAbout()
+      .then((data) => active && setState({ data, loading: false, error: null }))
       .catch((err) => active && setState({ data: null, loading: false, error: err.message }));
     return () => {
       active = false;

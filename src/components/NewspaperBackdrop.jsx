@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useArticles } from '../hooks/useArticles';
 import { useTheme } from '../contexts/theme';
-import { fillSteps, drawFill, mulberry32, clipRegion, pickReplacement, easeOutQuart, EDGES } from '../utils/textFill';
+import { fillSteps, drawFill, mulberry32, pickReplacement } from '../utils/textFill';
 import { buildVocabulary, collectBlocked, measureText, readFaces } from '../utils/backdropDom';
-import { prefersReducedMotion, WIPE_MS } from '../utils/wordWipe';
+import { prefersReducedMotion } from '../utils/wordWipe';
 
 /**
  * Generated background type that fills every empty space of the page, word-wrap style: around and
@@ -11,23 +11,22 @@ import { prefersReducedMotion, WIPE_MS } from '../utils/wordWipe';
  * 0/90/180/270 degrees with a 2px gap and never touch real content.
  *
  * - Each page and theme gets a freshly generated composition (a new seed per "edition").
- * - Words wipe in all at once from random directions, wipe out with the page on navigation, and
- *   tiles wipe in as they scroll into view.
- * - Every few seconds a few on-screen words wipe out and are replaced by new words that fit inside
- *   the same box, so the page keeps composing itself without ever overlapping.
+ * - Tiles fade in and out with CSS opacity, which the GPU does without redrawing anything.
+ * - Every few seconds a few on-screen words are replaced by new words that fit inside the same box.
+ *
+ * Speed rule: a canvas is drawn once per fill and once per word swap, never per frame. A tile holds
+ * about 2,500 words, so animating words on the canvas froze page switches and kept a CPU core busy.
  *
  * The layer covers the whole layout (it scrolls with the page) and is split into canvas tiles that
- * are filled only near the viewport. Each tile keeps an offscreen copy of its finished type;
- * animations copy clipped slices of that copy, so a frame never re-renders text. Real content is
- * measured from the DOM (utils/backdropDom.js). Decorative only: aria-hidden, no pointer events,
- * washed out with CSS opacity. Reduced motion: drawn instantly, no ambient changes.
+ * are filled only near the viewport. Real content is measured from the DOM (utils/backdropDom.js).
+ * Decorative only: aria-hidden, no pointer events, washed out with CSS opacity. Reduced motion: no
+ * fades and no word swaps.
  */
 
 const TILE = 1024;
 const AMBIENT_EVERY_MS = 3500;
-const AMBIENT_SHARE = 0.03; // share of a visible tile's words that change per round
-const SWAP_OUT_MS = 320;
-const SWAP_IN_MS = 420;
+const AMBIENT_WORDS = 24; // words per visible tile that change per round
+const MAX_RATIO = 1.5; // faint decoration: sharper than this costs memory and cannot be seen
 
 const idle = (fn) =>
   typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 800 }) : setTimeout(fn, 16);
@@ -49,7 +48,7 @@ const NewspaperBackdrop = () => {
     // Fonts follow the page skin; refreshed in place on every refill
     const faces = readFaces();
     const vocabulary = buildVocabulary(articles, faces);
-    // tile: { canvas, off, index, dirty, visible, fresh, placed, ratio, width, height }
+    // tile: { canvas, index, dirty, visible, placed, ratio }
     const tiles = [];
     let blocked = null;
     let version = 0;
@@ -57,8 +56,6 @@ const NewspaperBackdrop = () => {
     let handle = null;
     let debounce = null;
     let busy = false;
-    const animations = new Set();
-    let frame = null;
     const random = Math.random;
 
     // --backdrop-ink lets a skin colour the background type (Flightline uses its sky blue)
@@ -66,78 +63,11 @@ const NewspaperBackdrop = () => {
       const cs = getComputedStyle(document.documentElement);
       return cs.getPropertyValue('--backdrop-ink').trim() || cs.getPropertyValue('--ink').trim() || '#1A1A1A';
     };
-    const reduced = prefersReducedMotion();
 
-    // ---- Animation loop: copies clipped slices of each tile's offscreen copy ----
-    const visibleCtx = (tile) => {
+    const contextFor = (tile) => {
       const ctx = tile.canvas.getContext('2d');
-      if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (ctx) ctx.setTransform(tile.ratio, 0, 0, tile.ratio, 0, 0);
       return ctx;
-    };
-
-    const paintSlice = (tile, p, edge, fraction) => {
-      const ctx = visibleCtx(tile);
-      if (!ctx) return;
-      const r = tile.ratio;
-      // 1px margin covers glyph overhang; the 2px gap keeps neighbours untouched
-      const box = { x: (p.x - 1) * r, y: (p.y - 1) * r, w: (p.w + 2) * r, h: (p.h + 2) * r };
-      ctx.clearRect(box.x, box.y, box.w, box.h);
-      const c = clipRegion(box, edge, fraction);
-      if (c.w >= 1 && c.h >= 1) ctx.drawImage(tile.off, c.x, c.y, c.w, c.h, c.x, c.y, c.w, c.h);
-    };
-
-    const tick = (now) => {
-      frame = null;
-      for (const a of animations) {
-        if (!tiles.includes(a.tile)) {
-          animations.delete(a);
-          continue;
-        }
-        const t = (now - a.start) / a.duration;
-        if (t < 0) continue;
-        const e = easeOutQuart(t);
-        paintSlice(a.tile, a.p, a.edge, a.mode === 'in' ? e : 1 - e);
-        if (t >= 1) {
-          animations.delete(a);
-          a.done?.();
-        }
-      }
-      if (animations.size) frame = requestAnimationFrame(tick);
-    };
-
-    const animate = (tile, p, mode, duration, delay = 0, done) => {
-      animations.add({ tile, p, mode, duration, start: performance.now() + delay, edge: EDGES[Math.floor(random() * 4)], done });
-      frame ??= requestAnimationFrame(tick);
-    };
-
-    const cancelTileAnimations = (tile) => {
-      for (const a of animations) if (a.tile === tile) animations.delete(a);
-    };
-
-    // Show a tile's offscreen copy: wipe every word in at once, or copy instantly
-    const reveal = (tile, wipe) => {
-      cancelTileAnimations(tile);
-      const ctx = visibleCtx(tile);
-      if (!ctx) return;
-      if (!wipe || reduced) {
-        ctx.clearRect(0, 0, tile.canvas.width, tile.canvas.height);
-        ctx.drawImage(tile.off, 0, 0);
-        return;
-      }
-      ctx.clearRect(0, 0, tile.canvas.width, tile.canvas.height);
-      tile.placed.forEach((p) => animate(tile, p, 'in', WIPE_MS));
-    };
-
-    // Wipe every drawn word out (navigation); the visible canvas ends empty
-    const wipeOutAll = () => {
-      tiles.forEach((tile) => {
-        cancelTileAnimations(tile);
-        if (!tile.placed || reduced || !(tile.visible || nearViewport(tile))) {
-          visibleCtx(tile)?.clearRect(0, 0, tile.canvas.width, tile.canvas.height);
-          return;
-        }
-        tile.placed.forEach((p) => animate(tile, p, 'out', WIPE_MS));
-      });
     };
 
     // ---- Idle-time work: measuring content and packing words ----
@@ -189,24 +119,16 @@ const NewspaperBackdrop = () => {
         random: mulberry32((edition ^ (tile.index * 2654435761)) + width),
       });
       runSliced(steps, myVersion, (placed) => {
-        const ratio = Math.min(window.devicePixelRatio || 1, 2);
         const { canvas } = tile;
-        tile.off ??= document.createElement('canvas');
-        for (const c of [canvas, tile.off]) {
-          c.width = Math.round(width * ratio);
-          c.height = Math.round(height * ratio);
-        }
+        tile.ratio = Math.min(window.devicePixelRatio || 1, MAX_RATIO);
+        // Setting the size also clears the canvas
+        canvas.width = Math.round(width * tile.ratio);
+        canvas.height = Math.round(height * tile.ratio);
         canvas.style.height = `${height}px`;
-        const offCtx = tile.off.getContext('2d');
-        if (offCtx) {
-          offCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
-          offCtx.clearRect(0, 0, width, height);
-          drawFill(offCtx, placed, ink());
-        }
-        Object.assign(tile, { placed, ratio, width, height, dirty: false });
+        const ctx = contextFor(tile);
+        if (ctx) drawFill(ctx, placed, ink());
+        Object.assign(tile, { placed, dirty: false });
         canvas.classList.add('is-drawn');
-        reveal(tile, tile.fresh);
-        tile.fresh = false;
         busy = false;
         fillNextTile();
       });
@@ -231,13 +153,12 @@ const NewspaperBackdrop = () => {
         canvas.className = 'backdrop-tile';
         canvas.style.top = `${tiles.length * TILE}px`;
         layer.appendChild(canvas);
-        const tile = { canvas, off: null, index: tiles.length, dirty: true, visible: false, fresh: true, placed: null };
+        const tile = { canvas, index: tiles.length, dirty: true, visible: false, placed: null, ratio: 1 };
         tiles.push(tile);
         observer.observe(canvas);
       }
       while (tiles.length > count) {
         const tile = tiles.pop();
-        cancelTileAnimations(tile);
         observer.unobserve(tile.canvas);
         tile.canvas.remove();
       }
@@ -268,24 +189,17 @@ const NewspaperBackdrop = () => {
       });
     };
 
-    // Navigation: the old edition wipes out with the old page...
-    const onPageExit = () => {
-      version += 1; // stop any fill in progress for the old page
-      clearTimeout(debounce);
-      wipeOutAll();
-    };
-    // ...and at the swap a new edition is generated and wipes in once measured
+    // Navigation: the old composition no longer fits the new page, so it goes at once and a new one
+    // fades in when it is ready
     const onPageChange = () => {
       clearTimeout(debounce);
       edition = newSeed();
       tiles.forEach((t) => {
-        cancelTileAnimations(t);
-        visibleCtx(t)?.clearRect(0, 0, t.canvas.width, t.canvas.height);
-        t.fresh = true;
+        t.placed = null;
+        t.canvas.classList.remove('is-drawn');
       });
       refresh();
     };
-    window.addEventListener('pageexit', onPageExit);
     window.addEventListener('pagechange', onPageChange);
 
     const scheduleRefresh = () => {
@@ -308,35 +222,28 @@ const NewspaperBackdrop = () => {
     const resize = new ResizeObserver(scheduleRefresh);
     resize.observe(host);
 
-    // ---- Ambient: a few on-screen words swap for new ones every few seconds ----
-    const ambient = reduced
+    // ---- Ambient: a few on-screen words change every few seconds, in one draw per tile ----
+    const swapWords = (tile, color) => {
+      const ctx = contextFor(tile);
+      if (!ctx) return;
+      const count = Math.min(AMBIENT_WORDS, tile.placed.length);
+      for (let i = 0; i < count; i += 1) {
+        const index = Math.floor(random() * tile.placed.length);
+        const old = tile.placed[index];
+        const next = pickReplacement(old, vocabulary, measureText, random);
+        if (!next) continue;
+        // 1px margin covers glyph overhang; the 2px gap keeps neighbours untouched
+        ctx.clearRect(old.x - 1, old.y - 1, old.w + 2, old.h + 2);
+        drawFill(ctx, [next], color);
+        tile.placed[index] = next;
+      }
+    };
+    const ambient = prefersReducedMotion()
       ? null
       : setInterval(() => {
           if (document.visibilityState !== 'visible') return;
           const color = ink();
-          tiles
-            .filter((t) => t.placed && !t.dirty && !t.fresh && (t.visible || nearViewport(t)))
-            .forEach((tile) => {
-              const count = Math.max(1, Math.round(tile.placed.length * AMBIENT_SHARE));
-              for (let i = 0; i < count; i += 1) {
-                const index = Math.floor(random() * tile.placed.length);
-                const old = tile.placed[index];
-                if (old.swapping) continue;
-                const next = pickReplacement(old, vocabulary, measureText, random);
-                if (!next) continue;
-                old.swapping = true;
-                const delay = random() * (AMBIENT_EVERY_MS - SWAP_OUT_MS - SWAP_IN_MS);
-                animate(tile, old, 'out', SWAP_OUT_MS, delay, () => {
-                  if (tile.placed?.[index] !== old) return; // tile was refilled meanwhile
-                  const offCtx = tile.off?.getContext('2d');
-                  if (!offCtx) return;
-                  offCtx.clearRect(old.x - 1, old.y - 1, old.w + 2, old.h + 2);
-                  drawFill(offCtx, [next], color);
-                  tile.placed[index] = next;
-                  animate(tile, next, 'in', SWAP_IN_MS);
-                });
-              }
-            });
+          tiles.filter((t) => t.placed && !t.dirty && t.visible).forEach((t) => swapWords(t, color));
         }, AMBIENT_EVERY_MS);
 
     document.fonts.ready.then(refresh);
@@ -346,9 +253,6 @@ const NewspaperBackdrop = () => {
       clearTimeout(debounce);
       clearInterval(ambient);
       cancelIdle(handle);
-      if (frame) cancelAnimationFrame(frame);
-      animations.clear();
-      window.removeEventListener('pageexit', onPageExit);
       window.removeEventListener('pagechange', onPageChange);
       observer.disconnect();
       mutations.disconnect();

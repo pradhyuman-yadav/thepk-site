@@ -29,12 +29,33 @@ const loadList = () => {
   return inflight;
 };
 
+const bodyRequests = new Map(); // id -> request in flight
+
+/** Load one full article, sharing a request that is already on its way. */
+export const loadArticle = (id) => {
+  ensureInitial();
+  if (bodies.has(id)) return Promise.resolve(bodies.get(id));
+  if (!bodyRequests.has(id)) {
+    bodyRequests.set(
+      id,
+      fetchJson(`/api/articles/${encodeURIComponent(id)}`)
+        .then((article) => {
+          bodies.set(id, article);
+          return article;
+        })
+        .finally(() => bodyRequests.delete(id))
+    );
+  }
+  return bodyRequests.get(id);
+};
+
 /** Test helper: forget cached articles so each test starts from a clean state. */
 export const resetArticlesCache = () => {
   list = null;
   inflight = null;
   initialised = false;
   bodies.clear();
+  bodyRequests.clear();
 };
 
 /**
@@ -73,11 +94,8 @@ export const useArticle = (id) => {
   useEffect(() => {
     if (bodies.has(id)) return undefined;
     let active = true;
-    fetchJson(`/api/articles/${encodeURIComponent(id)}`)
-      .then((article) => {
-        bodies.set(id, article);
-        if (active) setResult({ id });
-      })
+    loadArticle(id)
+      .then(() => active && setResult({ id }))
       .catch((err) => active && setResult({ id, missing: err.status === 404, error: err.status === 404 ? null : err.message }));
     return () => {
       active = false;

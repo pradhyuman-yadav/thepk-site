@@ -7308,7 +7308,7 @@ a.art-tag:hover {
   --backdrop-opacity: 0.14;
   --paper-shadow: 0 1px 0 var(--border), 0 24px 60px rgba(26, 26, 26, 0.14);
   --gutter: clamp(10px, 1.6vw, 28px);
-  --wipe-ms: 520ms;
+  --wipe-ms: 240ms;
 }
 
 [data-theme="dark"],
@@ -7663,21 +7663,13 @@ body {
   display: inline-block;
 }
 
-.wipe-layer.wipe-in .wipe-word {
+.wipe-layer .wipe-word {
   animation: wipe-word-in var(--wipe-ms) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.wipe-layer.wipe-out .wipe-word {
-  animation: wipe-word-out var(--wipe-ms) cubic-bezier(0.7, 0, 0.84, 0) both;
-}
-
-/* Rules, borders and images in the clone fade alongside the words */
-.wipe-layer.wipe-in {
+/* Everything that is not split into words fades in alongside */
+.wipe-layer {
   animation: wipe-layer-in var(--wipe-ms) ease-out both;
-}
-
-.wipe-layer.wipe-out {
-  animation: wipe-layer-out var(--wipe-ms) ease-in both;
 }
 
 @keyframes wipe-word-in {
@@ -7689,30 +7681,9 @@ body {
   }
 }
 
-@keyframes wipe-word-out {
-  from {
-    clip-path: inset(0 0 0 0);
-  }
-  to {
-    clip-path: var(--wipe-edge);
-  }
-}
-
 @keyframes wipe-layer-in {
   from {
     opacity: 0.4;
-  }
-  40% {
-    opacity: 1;
-  }
-}
-
-@keyframes wipe-layer-out {
-  60% {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
   }
 }
 
@@ -8168,14 +8139,14 @@ a.art-tag {
   column-rule: none;
 }
 
-/* Filler fades in once a tile is drawn; cleared tiles are invisible until refilled */
+/* Filler fades in once a tile is drawn and disappears at once when the page changes */
 .backdrop-tile {
   opacity: 0;
-  transition: opacity 0.35s ease-out;
 }
 
 .backdrop-tile.is-drawn {
   opacity: 1;
+  transition: opacity 0.35s ease-out;
 }
 
 /* Pipeline: live public services */

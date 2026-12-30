@@ -1,17 +1,18 @@
 /**
  * Word-by-word wipe transitions.
  *
- * Every word of an element wipes in (or out) at the same moment, each from a random direction.
+ * The words of an element wipe in at the same moment, each from a random direction. A page never
+ * waits for a wipe: the new one replaces the old one at once.
  * The live React DOM is never split or mutated: we clone the element, split the clone's text into
  * word spans, lay the clone exactly over the original, hide the original while the clone animates,
  * then remove the clone. That keeps interactive pages (tools, chat) safe mid-animation.
  */
 
-export const WIPE_MS = 520;
-const MAX_WORDS = 1800; // beyond this, remaining text appears without a per-word wipe
+export const WIPE_MS = 240; // keep in step with --wipe-ms in App.css
+const MAX_WORDS = 160; // each word is its own animation; beyond this, text fades in with the page
 const SKIP = 'svg, canvas, iframe, textarea, select, option, script, style, input, [data-no-wipe]';
 
-// clip-path start (for wipe-in) per direction; wipe-out runs toward the same edge
+// clip-path a word starts from, per direction
 export const DIRECTIONS = [
   'inset(0 100% 0 0)', // from left
   'inset(0 0 0 100%)', // from right
@@ -88,12 +89,11 @@ const neutralizeMedia = (clone) => {
 };
 
 /**
- * Animate `el` in or out by laying a word-split clone over it.
+ * Animate `el` in by laying a word-split clone over it.
  * @param {HTMLElement} el - element to animate (stays in place, hidden during the animation)
- * @param {'in'|'out'} mode
  * @returns {Promise<void>} resolves when the animation has finished and the clone is gone
  */
-export const wipeElement = (el, mode) =>
+export const wipeElement = (el) =>
   new Promise((resolve) => {
     if (!el?.isConnected || prefersReducedMotion() || !el.offsetParent) {
       resolve();
@@ -106,7 +106,7 @@ export const wipeElement = (el, mode) =>
     splitWords(clone, visible);
     clone.setAttribute('aria-hidden', 'true');
     clone.dataset.wipeClone = '';
-    clone.classList.add('wipe-layer', mode === 'in' ? 'wipe-in' : 'wipe-out');
+    clone.classList.add('wipe-layer');
     Object.assign(clone.style, {
       position: 'absolute',
       top: `${el.offsetTop}px`,
@@ -123,11 +123,10 @@ export const wipeElement = (el, mode) =>
 
     const finish = () => {
       clone.remove();
-      // After a wipe-out the element is about to be replaced, so keep it hidden until React swaps it
-      if (mode === 'in') el.style.visibility = previousVisibility;
+      el.style.visibility = previousVisibility;
       resolve();
     };
-    setTimeout(finish, WIPE_MS + 40);
+    setTimeout(finish, WIPE_MS);
   });
 
 /**
@@ -165,7 +164,7 @@ export const watchForNewContent = (root) => {
         }
         parent = parent.parentElement;
       }
-      if (!nested && node.isConnected) wipeElement(node, 'in');
+      if (!nested && node.isConnected) wipeElement(node);
     }
   });
   observer.observe(root, { childList: true, subtree: true });

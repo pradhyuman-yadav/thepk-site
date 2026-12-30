@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { fillRegion, fillSteps, mulberry32, ORIENTATIONS, drawFill, clipRegion, pickReplacement, easeOutQuart, EDGES } from '../../src/utils/textFill.js';
+import { fillRegion, fillSteps, mulberry32, ORIENTATIONS, drawFill, pickReplacement } from '../../src/utils/textFill.js';
 
 const words = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'OpenAI', 'Anthropic', 'chips', 'model'].map((text) => ({
   text,
@@ -137,29 +137,6 @@ describe('drawFill', () => {
   });
 });
 
-describe('clipRegion', () => {
-  const box = { x: 10, y: 20, w: 100, h: 40 };
-  it('reveals from the chosen edge', () => {
-    expect(clipRegion(box, 'left', 0.25)).toEqual({ x: 10, y: 20, w: 25, h: 40 });
-    expect(clipRegion(box, 'right', 0.25)).toEqual({ x: 85, y: 20, w: 25, h: 40 });
-    expect(clipRegion(box, 'top', 0.5)).toEqual({ x: 10, y: 20, w: 100, h: 20 });
-    expect(clipRegion(box, 'bottom', 0.5)).toEqual({ x: 10, y: 40, w: 100, h: 20 });
-  });
-  it('clamps the fraction and always stays inside the box', () => {
-    expect(clipRegion(box, 'left', -1).w).toBe(0);
-    expect(clipRegion(box, 'top', 2)).toEqual(box);
-    for (const edge of EDGES) {
-      for (const f of [0, 0.3, 0.7, 1]) {
-        const c = clipRegion(box, edge, f);
-        expect(c.x).toBeGreaterThanOrEqual(box.x);
-        expect(c.y).toBeGreaterThanOrEqual(box.y);
-        expect(c.x + c.w).toBeLessThanOrEqual(box.x + box.w + 1e-9);
-        expect(c.y + c.h).toBeLessThanOrEqual(box.y + box.h + 1e-9);
-      }
-    }
-  });
-});
-
 describe('pickReplacement', () => {
   it('returns a different word that fits inside the old box with the same rotation', () => {
     const placed = run();
@@ -198,14 +175,5 @@ describe('pickReplacement', () => {
   it('returns null when nothing fits', () => {
     const tiny = { text: 'x', font: '1px Test', size: 8, rotation: 0, x: 0, y: 0, w: 1, h: 1 };
     expect(pickReplacement(tiny, words, measure, mulberry32(1))).toBeNull();
-  });
-});
-
-describe('easeOutQuart', () => {
-  it('runs from 0 to 1 and clamps', () => {
-    expect(easeOutQuart(0)).toBe(0);
-    expect(easeOutQuart(1)).toBe(1);
-    expect(easeOutQuart(2)).toBe(1);
-    expect(easeOutQuart(0.5)).toBeGreaterThan(0.5);
   });
 });
