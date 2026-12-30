@@ -6,7 +6,7 @@ import { useSeo } from '../hooks/useSeo';
 import { getCategory } from '../utils/categorize';
 import { WIPE_MS } from '../utils/wordWipe';
 import { formatArticleDate } from '../utils/dates';
-import { STATIC_ROUTES } from '../seo/siteMeta';
+import { STATIC_ROUTES, topicSeo } from '../seo/siteMeta';
 
 const PAGE_SIZE = 20;
 
@@ -36,17 +36,13 @@ const Articles = () => {
   const focusFrom = useRef(null); // index of the first article that 'Show more' added
   const visibleCount = shown.topic === topicSlug ? shown.count : PAGE_SIZE;
 
-  const filtered = topicSlug ? articles.filter((a) => a.categories.some((c) => c.slug === topicSlug)) : articles;
-  const topic = topicSlug && filtered.length ? getCategory(topicSlug) : null;
+  const inTopic = articles.filter((a) => a.categories.some((c) => c.slug === topicSlug));
+  const topic = inTopic.length ? getCategory(topicSlug) : null;
+  const filtered = topic ? inTopic : articles; // an unknown topic shows everything, like the server does
 
   useSeo(
     topic
-      ? {
-          title: `${topic.label} AI News`,
-          description: `${filtered.length} short ${filtered.length === 1 ? 'brief' : 'briefs'} about ${topic.label} from Pradhyuman Yadav's daily AI news.`,
-          path: '/articles',
-          search: `?topic=${topic.slug}`,
-        }
+      ? topicSeo(topic, filtered.length)
       : { ...STATIC_ROUTES['/articles'], path: '/articles' }
   );
 
@@ -100,9 +96,7 @@ const Articles = () => {
         </p>
       )}
       {!loading && !error && filtered.length === 0 && (
-        <p className="state-msg">
-          No articles in this topic yet. <Link to="/articles" className="text-link">Show all articles</Link>
-        </p>
+        <p className="state-msg">No articles published yet.</p>
       )}
 
       <div className="articles-list" ref={listRef}>

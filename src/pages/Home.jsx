@@ -20,7 +20,7 @@ const LeadSkeleton = () => (
 );
 
 const Home = () => {
-  const { articles, loading, error } = useArticles();
+  const { articles, total, topics, loading, error, retry } = useArticles();
   const [lead, ...rest] = articles;
   const more = rest.slice(0, MORE_COUNT);
 
@@ -35,8 +35,11 @@ const Home = () => {
         <h2 id="latest-heading" className="visually-hidden">Latest article</h2>
         {loading && <LeadSkeleton />}
         {error && (
-          <p className="state-msg">
-            Articles could not be loaded right now. <Link to="/articles" className="text-link">Try the article index</Link>.
+          <p className="state-msg" role="alert">
+            Articles could not be loaded right now.{' '}
+            <button type="button" className="text-button" onClick={retry}>
+              Try again
+            </button>
           </p>
         )}
         {!loading && !error && !lead && <p className="state-msg">No articles published yet.</p>}
@@ -70,7 +73,7 @@ const Home = () => {
             ))}
           </ol>
           <p className="home-all">
-            <Link to="/articles" className="text-link">All articles ({articles.length})</Link>
+            <Link to="/articles" className="text-link">All articles ({total})</Link>
           </p>
         </section>
       )}
@@ -78,7 +81,7 @@ const Home = () => {
       {articles.length > 0 && (
         <section className="home-section" aria-labelledby="topics-heading">
           <h2 id="topics-heading" className="section-heading">Browse by topic</h2>
-          <TopicIndex articles={articles} />
+          <TopicIndex topics={topics} />
         </section>
       )}
 

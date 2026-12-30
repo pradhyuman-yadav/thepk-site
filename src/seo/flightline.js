@@ -14,8 +14,8 @@ export const FLIGHTLINE = {
   platform: 'Android',
   packageId: 'com.pradhyuman.flightline',
   version: '1.0.0',
-  icon: '/flightline/icon-512.png',
-  feature: '/flightline/feature-1024x500.png',
+  icon: '/flightline/icon-192.webp',
+  feature: '/flightline/feature-1024x500.webp',
   privacyAnchor: '/privacy#flightline',
 };
 

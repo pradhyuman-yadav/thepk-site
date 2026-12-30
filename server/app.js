@@ -85,11 +85,16 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
   }
 
   // Preload the headline weights so text does not reflow when the display face arrives (avoids layout shift)
-  const fontPreloads = [...files.keys()]
-    .filter((name) => /^\/assets\/playfair-display-latin-(700|900)-normal-.*\.woff2$/.test(name))
-    .map((name) => `<link rel="preload" href="${name}" as="font" type="font/woff2" crossorigin />`)
-    .join('\n    ');
-  const template = files.get('/index.html').body.toString('utf8').replace('<!--seo-head-->', () => `${fontPreloads}\n    <!--seo-head-->`);
+  const withFonts = (wanted) => {
+    const preloads = [...files.keys()]
+      .filter((name) => wanted.test(name))
+      .map((name) => `<link rel="preload" href="${name}" as="font" type="font/woff2" crossorigin />`)
+      .join('\n    ');
+    return files.get('/index.html').body.toString('utf8').replace('<!--seo-head-->', () => `${preloads}\n    <!--seo-head-->`);
+  };
+  const template = withFonts(/^\/assets\/playfair-display-latin-(700|900)-normal-.*\.woff2$/);
+  // /flightline has its own faces (src/utils/skins.js)
+  const flightlineTemplate = withFonts(/^\/assets\/(barlow-condensed-latin-800|b612-latin-400)-normal-.*\.woff2$/);
 
   const compress = (encoding, body, quality) =>
     encoding === 'br'
@@ -126,9 +131,9 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
     return send(req, res, 200, file.body, file.type, headers, file.encoded);
   };
 
-  const sendPage = (req, res, page, initialData = '') => {
+  const sendPage = (req, res, page, initialData = '', shell = template) => {
     const nonce = randomBytes(16).toString('base64');
-    const html = template
+    const html = shell
       .replace(/<!--seo-head-->[\s\S]*?<!--\/seo-head-->/, () => `${page.head}\n    ${initialData}`)
       .replace('<!--seo-body-->', () => page.body)
       // Marks our own inline scripts. Article text cannot contain a script tag: it is escaped in richTextConverter.
@@ -213,7 +218,7 @@ export const createApp = async ({ distDir, getArticles, getAbout = async () => n
     if (showsArticles && !isReady(getArticles)) return sendPage(req, res, renderUnavailable(pathname));
     const about = pathname === '/about' ? await getAbout() : null;
     const page = renderPage({ path: pathname, searchParams: url.searchParams, articles, about });
-    return sendPage(req, res, page, initialDataScript(articles, pathname, about));
+    return sendPage(req, res, page, initialDataScript(articles, pathname, about), pathname === '/flightline' ? flightlineTemplate : template);
   };
 
   return (req, res) =>

@@ -4,7 +4,7 @@ import { useArticle, useArticles } from '../hooks/useArticles';
 import { useSeo } from '../hooks/useSeo';
 import { relatedArticles } from '../utils/categorize';
 import { formatArticleDate } from '../utils/dates';
-import { clampDescription } from '../seo/siteMeta';
+import { articleImage, clampDescription } from '../seo/siteMeta';
 
 const ArticleSkeleton = () => (
   <div className="article-display skeleton" aria-hidden="true">
@@ -25,7 +25,7 @@ const Breadcrumb = ({ section }) => (
 
 const SingleArticle = () => {
   const { id } = useParams();
-  const { articles } = useArticles();
+  const { articles } = useArticles(id);
   const { article, loading, error, retry } = useArticle(id);
   const preview = articles.find((a) => a.id === id); // title and date are often known before the text
   const section = article && (article.categories.find((c) => c.kind === 'topic') || article.categories[0]);
@@ -36,8 +36,8 @@ const SingleArticle = () => {
 
   useSeo(
     article
-      ? { title: article.title, description: clampDescription(article.summary), path: `/article/${article.id}`, type: 'article' }
-      : { title: preview?.title || (loading ? 'Article' : error ? 'Article not loaded' : 'Article not found'), path: `/article/${id}`, type: 'article' }
+      ? { title: article.title, description: clampDescription(article.summary), path: `/article/${article.id}`, type: 'article', image: articleImage(article) }
+      : { title: preview?.title || (loading ? 'Article' : error ? 'Article not loaded' : 'Article not found'), path: `/article/${id}`, type: 'article', noindex: !loading }
   );
 
   if (loading) {

@@ -104,9 +104,10 @@ describe('Articles', () => {
     expect(document.title).toBe('OpenAI AI News | Pradhyuman Yadav');
   });
 
-  it('shows an empty state for a topic with no articles', async () => {
+  it('shows every article for a topic it does not know, like the server does', async () => {
     renderAt('/articles?topic=bogus', <Articles />);
-    expect(await screen.findByText(/No articles in this topic yet/)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Articles' })).toBeInTheDocument();
+    expect((await screen.findAllByRole('article')).length).toBeGreaterThan(1);
   });
 
   it('pages long lists with a Show more button', async () => {

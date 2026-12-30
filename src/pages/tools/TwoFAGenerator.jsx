@@ -74,8 +74,11 @@ const TwoFAGenerator = () => {
         <output id="code" className="tool-code code-text" aria-live="off">
           {code || '------'}
         </output>
-        <div className="tool-countdown" style={{ width: `${(timeLeft / period) * 100}%` }} />
-        <p>{timeLeft} seconds left</p>
+        {/* Changes every second: the background keeps clear of the whole area and need not follow it */}
+        <div className="tool-countdown-area" data-backdrop-block="">
+          <div className="tool-countdown" style={{ width: `${(timeLeft / period) * 100}%` }} />
+          <p>{timeLeft} seconds left</p>
+        </div>
         <div className="tool-actions">
           <CopyButton text={code} label="Copy Code" disabled={!code} />
         </div>

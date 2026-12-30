@@ -4,12 +4,13 @@ import { countCategories } from '../utils/categorize';
 
 /**
  * Topic links grouped into Companies and Topics, with article counts.
- * @param {{articles: Array, active?: String, heading?: String}} props - active is the selected topic slug,
+ * Pass `topics` when the counts are already known, or the articles to count.
+ * @param {{articles?: Array, topics?: Array, active?: String, heading?: String}} props - active is the selected topic slug,
  *   if any; heading is the tag for the group names, one level below the heading above them
  */
-const TopicIndex = ({ articles, active, heading = 'h3' }) => {
+const TopicIndex = ({ articles, topics, active, heading = 'h3' }) => {
   const Heading = heading;
-  const counts = countCategories(articles);
+  const counts = topics ?? countCategories(articles);
   const groups = [
     { label: 'Companies', items: counts.filter((c) => c.kind === 'company') },
     { label: 'Topics', items: counts.filter((c) => c.kind === 'topic') },
