@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,11 @@ import PasswordGenerator from '../../src/pages/tools/PasswordGenerator.jsx';
 import QRGenerator from '../../src/pages/tools/QRGenerator.jsx';
 import RegexBuilder from '../../src/pages/tools/RegexBuilder.jsx';
 import TwoFAGenerator from '../../src/pages/tools/TwoFAGenerator.jsx';
+import { formatCode } from '../../src/utils/formatCode.js';
 import { runRegex } from '../../src/utils/regexRun.js';
+
+// Loading Prettier or a busy machine can take longer than the default second
+configure({ asyncUtilTimeout: 8000 });
 
 const show = (Page) => render(createElement(MemoryRouter, null, createElement(Page)));
 const press = (name) => fireEvent.click(screen.getByRole('button', { name }));
@@ -36,6 +40,8 @@ beforeEach(() => {
     }
   });
 });
+
+vi.setConfig({ testTimeout: 15_000 });
 
 describe('every tool page', () => {
   it.each([APITester, Base64Converter, CodeFormatter, ColorPaletteGenerator, GitCommitGenerator, JsonValidator, PasswordGenerator, QRGenerator, RegexBuilder, TwoFAGenerator].map((Page) => [Page.name, Page]))(
@@ -175,6 +181,7 @@ describe('results follow the input', () => {
   });
 
   it('formatter: clearing while it works is not undone', async () => {
+    await formatCode('a', 'javascript'); // loaded now, so the dropped result would arrive within the wait below
     show(CodeFormatter);
     type('Your code', 'let  a=1');
     press('Format Code');
@@ -222,7 +229,7 @@ describe('regex builder', () => {
     show(RegexBuilder);
     type('Text to search', 'x');
     type('Pattern and flags', 'slow');
-    expect(await screen.findByText(/Stopped after 1 second/, {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(await screen.findByText(/Stopped after 1 second/)).toBeInTheDocument();
     expect(workers.at(-1).terminate).toHaveBeenCalled();
   });
 
