@@ -33,7 +33,7 @@ const REFRESH_MS = 400; // at most one re-measure per this long while content ke
 const MAX_RATIO = 1.5; // faint decoration: sharper than this costs memory and cannot be seen
 
 const idle = (fn) =>
-  typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 800 }) : setTimeout(fn, 16);
+  typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 60 }) : setTimeout(fn, 16);
 const cancelIdle = (h) =>
   typeof window.cancelIdleCallback === 'function' ? window.cancelIdleCallback(h) : clearTimeout(h);
 
