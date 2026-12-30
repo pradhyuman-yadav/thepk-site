@@ -1,21 +1,28 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { CopyButton, Examples, ToolMessage, ToolNotes, ToolPage } from '../../components/ToolUi';
 import { randomString } from '../../utils/secureRandom';
-import { BASE32_ALPHABET, STEP_SECONDS, decodeBase32, generateTotp, secondsLeft } from '../../utils/totp';
+import { BASE32_ALPHABET, STEP_SECONDS, generateTotp, parseTotpInput, secondsLeft } from '../../utils/totp';
+
+const EXAMPLES = ['JBSWY3DPEHPK3PXP', 'MFRGG43FMZQXEZLT', 'KRSXG5CTMVRXEZLU'];
+const isLink = (text) => /^\s*otpauth:/i.test(text);
 
 const TwoFAGenerator = () => {
-  const navigate = useNavigate();
-  const [secret, setSecret] = useState('');
+  const [input, setInput] = useState('');
   const [code, setCode] = useState('');
-  const [timeLeft, setTimeLeft] = useState(secondsLeft);
+  const [now, setNow] = useState(() => Date.now());
 
-  // Recompute when the secret changes and at every tick; codes are made in the browser
+  const { secret, digits, period = STEP_SECONDS, algorithm, error } = input.trim() ? parseTotpInput(input) : {};
+  const timeLeft = secondsLeft(now, period);
+
+  // Recompute when the key changes and at every tick; codes are made in the browser
   useEffect(() => {
     let active = true;
     const update = async () => {
-      setTimeLeft(secondsLeft());
-      const next = secret ? await generateTotp(secret) : null;
-      if (active) setCode(next || '');
+      const time = Date.now();
+      const next = secret ? await generateTotp(secret, time, digits, period, algorithm) : '';
+      if (!active) return;
+      setNow(time);
+      setCode(next);
     };
     update();
     const interval = setInterval(update, 1000);
@@ -23,141 +30,68 @@ const TwoFAGenerator = () => {
       active = false;
       clearInterval(interval);
     };
-  }, [secret]);
+  }, [secret, digits, period, algorithm]);
 
-  const invalid = Boolean(secret) && !decodeBase32(secret);
-
-  const generateSecret = () => setSecret(randomString(32, BASE32_ALPHABET));
-
-  const copyToClipboard = (text) => {
-    navigator.clipboard.writeText(text);
-    alert('Copied to clipboard!');
-  };
-
-  const clearAll = () => {
-    setSecret('');
-    setCode('');
-  };
-
-  const examples = [
-    'JBSWY3DPEHPK3PXP',
-    'MFRGG43FMZQXEZLT',
-    'KRSXG5CTMVRXEZLU'
-  ];
+  const change = (text) => setInput(isLink(text) ? text : text.toUpperCase());
 
   return (
-    <div className="tool-page">
-      <div className="tool-header">
-        <button 
-          className="back-button" 
-          onClick={() => navigate('/tools')}
-        >
-          ← Back to Tools
-        </button>
-        <h1 className="tool-page-title">2FA Code Generator</h1>
+    <ToolPage
+      title="2FA Code Generator"
+      intro="Get the current two-factor code (TOTP) for a secret key. Paste the key, or the otpauth:// link behind a 2FA QR code. Everything stays in your browser."
+    >
+      <div className="tool-group">
+        <label htmlFor="secret">Secret key or otpauth:// link</label>
+        <input
+          type="text"
+          id="secret"
+          className="tool-field"
+          value={input}
+          onChange={(e) => change(e.target.value)}
+          placeholder="Your secret key"
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={Boolean(error)}
+        />
+        <div className="tool-actions">
+          <CopyButton text={secret} label="Copy Key" disabled={!secret} />
+          <button type="button" className="tool-btn generate-button" onClick={() => setInput(randomString(32, BASE32_ALPHABET))}>
+            Generate New Secret
+          </button>
+          <button type="button" className="tool-btn" onClick={() => setInput('')}>
+            Clear
+          </button>
+        </div>
+        <Examples label="Example keys" examples={EXAMPLES} onPick={setInput} />
+        <ToolMessage
+          text={secret && isLink(input) ? `Read from the link: ${digits} digits, a new code every ${period} seconds, ${algorithm}.` : ''}
+          error={error}
+        />
       </div>
 
-      <div className="tool-content">
-        <div className="tool-description">
-          <p>
-            Generate Time-based One-Time Passwords (TOTP) for two-factor authentication. 
-            Enter your secret key or generate a new one to get your 6-digit codes.
-          </p>
-        </div>
-
-        <div className="tool-interface">
-          <div className="input-section">
-            <label htmlFor="secret">Secret Key:</label>
-            <div className="secret-container">
-              <input
-                type="text"
-                id="secret"
-                value={secret}
-                onChange={(e) => setSecret(e.target.value.toUpperCase())}
-                placeholder="Enter your secret key..."
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={invalid}
-                style={{ fontFamily: 'Courier New', letterSpacing: '2px' }}
-              />
-              <button 
-                className="copy-button"
-                onClick={() => copyToClipboard(secret)}
-                disabled={!secret}
-              >
-                Copy
-              </button>
-            </div>
-            
-            <div className="action-buttons">
-              <button
-                className="generate-button"
-                onClick={generateSecret}
-              >
-                Generate New Secret
-              </button>
-
-              <button
-                className="clear-button"
-                onClick={clearAll}
-              >
-                Clear
-              </button>
-            </div>
-
-            <div className="examples">
-              <h2>Example Secrets:</h2>
-              <div className="example-buttons">
-                {examples.map((example, index) => (
-                  <button
-                    key={index}
-                    className="example-button"
-                    onClick={() => setSecret(example)}
-                  >
-                    {example}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="output-section">
-            <label htmlFor="code">Generated Code:</label>
-            <div className="code-container">
-              <div className="code-display">
-                <span className="code-text">{code || '------'}</span>
-                {invalid && <span role="alert">This is not a valid key. Keys use the letters A to Z and the digits 2 to 7.</span>}
-                <div className="time-indicator">
-                  <div 
-                    className="time-bar"
-                    style={{ width: `${(timeLeft / STEP_SECONDS) * 100}%` }}
-                  ></div>
-                  <span className="time-text">{timeLeft}s</span>
-                </div>
-              </div>
-              <button 
-                className="copy-button"
-                onClick={() => copyToClipboard(code)}
-                disabled={!code}
-              >
-                Copy Code
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="tool-info">
-          <h2>How 2FA Works</h2>
-          <ul>
-            <li><strong>TOTP Algorithm:</strong> Time-based One-Time Password using HMAC-SHA1</li>
-            <li><strong>30-Second Window:</strong> Codes refresh every 30 seconds</li>
-            <li><strong>Secret Key:</strong> Base32 encoded key shared between you and the service</li>
-            <li><strong>Compatibility:</strong> Works with Google Authenticator, Authy, and other 2FA apps</li>
-            <li><strong>Security:</strong> Each code is unique and expires quickly</li>
-          </ul>
+      <div className="tool-group">
+        <label htmlFor="code">Current code</label>
+        {/* Not a live region: it would read out a new code every 30 seconds */}
+        <output id="code" className="tool-code code-text" aria-live="off">
+          {code || '------'}
+        </output>
+        <div className="tool-countdown" style={{ width: `${(timeLeft / period) * 100}%` }} />
+        <p>{timeLeft} seconds left</p>
+        <div className="tool-actions">
+          <CopyButton text={code} label="Copy Code" disabled={!code} />
         </div>
       </div>
-    </div>
+
+      <ToolNotes
+        title="How 2FA Works"
+        items={[
+          ['Shared key', 'You and the service hold the same secret key, written in Base32'],
+          ['Time', 'The key and the current time make the code (TOTP), so your clock has to be right'],
+          ['New codes', 'Most services use 6 digits, a new code every 30 seconds and HMAC-SHA1. A link can ask for others'],
+          ['Compatibility', 'Gives the same codes as Google Authenticator, Authy and other 2FA apps'],
+          ['Care', 'Anyone with the key can make your codes. Keep it as safe as a password'],
+        ]}
+      />
+    </ToolPage>
   );
 };
 

@@ -1,213 +1,98 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { CopyButton, ToolMessage, ToolNotes, ToolPage } from '../../components/ToolUi';
+import { passwordStrength } from '../../utils/passwordStrength';
 import { randomFromSets } from '../../utils/secureRandom';
 
+const SETS = [
+  ['uppercase', 'Uppercase letters (A to Z)', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'],
+  ['lowercase', 'Lowercase letters (a to z)', 'abcdefghijklmnopqrstuvwxyz'],
+  ['numbers', 'Numbers (0 to 9)', '0123456789'],
+  ['symbols', 'Symbols (such as !@#$%^&*)', '!@#$%^&*()_+-=[]{}|;:,.<>?'],
+];
+
 const PasswordGenerator = () => {
-  const navigate = useNavigate();
-  const [password, setPassword] = useState('');
   const [length, setLength] = useState(12);
-  const [includeUppercase, setIncludeUppercase] = useState(true);
-  const [includeLowercase, setIncludeLowercase] = useState(true);
-  const [includeNumbers, setIncludeNumbers] = useState(true);
-  const [includeSymbols, setIncludeSymbols] = useState(true);
+  const [chosen, setChosen] = useState(SETS.map(([id]) => id));
   const [excludeSimilar, setExcludeSimilar] = useState(false);
+  const [result, setResult] = useState({}); // { password, strength } or { error }
 
-  const generatePassword = () => {
-    const sets = [
-      includeUppercase && 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-      includeLowercase && 'abcdefghijklmnopqrstuvwxyz',
-      includeNumbers && '0123456789',
-      includeSymbols && '!@#$%^&*()_+-=[]{}|;:,.<>?',
-    ]
-      .filter(Boolean)
-      .map((set) => (excludeSimilar ? set.replace(/[0O1lI|]/g, '') : set));
+  const toggle = (id) => setChosen(chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id]);
 
-    if (sets.length === 0) {
-      alert('Please select at least one character type');
+  const generate = () => {
+    const sets = SETS.filter(([id]) => chosen.includes(id)).map(([, , chars]) =>
+      excludeSimilar ? chars.replace(/[0O1lI|]/g, '') : chars
+    );
+    if (!sets.length) {
+      setResult({ error: 'Choose at least one kind of character.' });
       return;
     }
-
-    setPassword(randomFromSets(length, sets));
+    setResult({ password: randomFromSets(length, sets), strength: passwordStrength(length, sets.join('').length) });
   };
-
-  const copyToClipboard = () => {
-    navigator.clipboard.writeText(password);
-    alert('Password copied to clipboard!');
-  };
-
-  const clearAll = () => {
-    setPassword('');
-    setLength(12);
-  };
-
-  const calculateStrength = (pwd) => {
-    let score = 0;
-    if (pwd.length >= 8) score++;
-    if (pwd.length >= 12) score++;
-    if (/[a-z]/.test(pwd)) score++;
-    if (/[A-Z]/.test(pwd)) score++;
-    if (/[0-9]/.test(pwd)) score++;
-    if (/[^A-Za-z0-9]/.test(pwd)) score++;
-    
-    if (score <= 2) return { level: 'Weak', color: '#f44336' };
-    if (score <= 4) return { level: 'Medium', color: '#ff9800' };
-    return { level: 'Strong', color: '#4caf50' };
-  };
-
-  const strength = password ? calculateStrength(password) : null;
 
   return (
-    <div className="tool-page">
-      <div className="tool-header">
-        <button 
-          className="back-button" 
-          onClick={() => navigate('/tools')}
-        >
-          ← Back to Tools
+    <ToolPage
+      title="Password Generator"
+      intro="Make a random password in your browser. It is not sent or stored anywhere."
+    >
+      <div className="tool-group">
+        <label htmlFor="length">Length: {length} characters</label>
+        <input type="range" id="length" min="4" max="50" value={length} onChange={(e) => setLength(Number(e.target.value))} />
+      </div>
+
+      <div className="tool-group" role="group" aria-label="Characters to use">
+        {SETS.map(([id, label]) => (
+          <label key={id} className="tool-check">
+            <input type="checkbox" checked={chosen.includes(id)} onChange={() => toggle(id)} />
+            {label}
+          </label>
+        ))}
+        <label className="tool-check">
+          <input type="checkbox" checked={excludeSimilar} onChange={(e) => setExcludeSimilar(e.target.checked)} />
+          Leave out characters that look alike (0, O, 1, l, I, |)
+        </label>
+      </div>
+
+      <div className="tool-actions">
+        <button type="button" className="tool-btn is-main generate-button" onClick={generate}>
+          Generate Password
         </button>
-        <h1 className="tool-page-title">Password Generator</h1>
+        <button type="button" className="tool-btn" onClick={() => setResult({})}>
+          Clear
+        </button>
       </div>
 
-      <div className="tool-content">
-        <div className="tool-description">
-          <p>
-            Generate secure passwords with customizable options. Choose length, character types, 
-            and exclude similar characters for maximum security.
-          </p>
+      <div className="tool-group">
+        <label htmlFor="password">Your password</label>
+        <input
+          type="text"
+          id="password"
+          className="tool-field"
+          value={result.password ?? ''}
+          readOnly
+          placeholder="Your password will appear here"
+          spellCheck={false}
+        />
+        <div className="tool-actions">
+          <CopyButton text={result.password} what="password" disabled={!result.password} />
         </div>
-
-        <div className="tool-interface">
-          <div className="settings-section">
-            <div className="setting-group">
-              <label htmlFor="length">Password Length: {length}</label>
-              <input
-                type="range"
-                id="length"
-                min="4"
-                max="50"
-                value={length}
-                onChange={(e) => setLength(parseInt(e.target.value))}
-              />
-            </div>
-
-            <div className="setting-group">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={includeUppercase}
-                  onChange={(e) => setIncludeUppercase(e.target.checked)}
-                />
-                Include Uppercase Letters (A-Z)
-              </label>
-            </div>
-
-            <div className="setting-group">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={includeLowercase}
-                  onChange={(e) => setIncludeLowercase(e.target.checked)}
-                />
-                Include Lowercase Letters (a-z)
-              </label>
-            </div>
-
-            <div className="setting-group">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={includeNumbers}
-                  onChange={(e) => setIncludeNumbers(e.target.checked)}
-                />
-                Include Numbers (0-9)
-              </label>
-            </div>
-
-            <div className="setting-group">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={includeSymbols}
-                  onChange={(e) => setIncludeSymbols(e.target.checked)}
-                />
-                Include Symbols (!@#$%^&*)
-              </label>
-            </div>
-
-            <div className="setting-group">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={excludeSimilar}
-                  onChange={(e) => setExcludeSimilar(e.target.checked)}
-                />
-                Exclude Similar Characters (0, O, 1, l, I)
-              </label>
-            </div>
-
-            <div className="action-buttons">
-              <button
-                className="generate-button"
-                onClick={generatePassword}
-              >
-                Generate Password
-              </button>
-
-              <button
-                className="clear-button"
-                onClick={clearAll}
-              >
-                Clear
-              </button>
-            </div>
-          </div>
-
-          <div className="output-section">
-            <label htmlFor="password">Generated Password:</label>
-            <div className="password-container">
-              <input
-                type="text"
-                id="password"
-                value={password}
-                readOnly
-                placeholder="Your generated password will appear here..."
-              />
-              {password && (
-                <button 
-                  className="copy-button"
-                  onClick={copyToClipboard}
-                >
-                  Copy
-                </button>
-              )}
-            </div>
-            
-            {strength && (
-              <div className="strength-indicator">
-                <span>Password Strength: </span>
-                <span 
-                  className="strength-level"
-                  style={{ color: strength.color }}
-                >
-                  {strength.level}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="tool-info">
-          <h2>Password Security Tips</h2>
-          <ul>
-            <li><strong>Length:</strong> Use at least 12 characters for better security</li>
-            <li><strong>Variety:</strong> Include uppercase, lowercase, numbers, and symbols</li>
-            <li><strong>Uniqueness:</strong> Use different passwords for different accounts</li>
-            <li><strong>Regular Updates:</strong> Change passwords periodically</li>
-            <li><strong>Storage:</strong> Use a password manager to store passwords securely</li>
-          </ul>
-        </div>
+        <ToolMessage
+          text={result.strength ? `Password made. Strength: ${result.strength.level}, about ${result.strength.bits} bits.` : ''}
+          error={result.error}
+        />
       </div>
-    </div>
+
+      <ToolNotes
+        title="Password Security Tips"
+        items={[
+          ['Length', 'Matters most. Use at least 12 characters, and more if the site allows it'],
+          ['Variety', 'Mixing kinds of characters makes each one harder to guess'],
+          ['Strength', 'Each extra bit doubles the number of guesses needed. Below 50 bits is weak, from 75 bits is strong'],
+          ['Uniqueness', 'Use a different password for every account'],
+          ['Changes', 'Change a password when a site reports a breach or someone else has seen it'],
+          ['Storage', 'Keep passwords in a password manager'],
+        ]}
+      />
+    </ToolPage>
   );
 };
 

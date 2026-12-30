@@ -1,171 +1,102 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import QRCode from 'qrcode';
+import { useRef, useState } from 'react';
+import { Examples, ToolMessage, ToolNotes, ToolPage } from '../../components/ToolUi';
+import { download } from '../../utils/download';
+import { makeQrCode } from '../../utils/qrCode';
+
+const EXAMPLES = [
+  'https://thepk.in',
+  'Hello World!',
+  'mailto:example@email.com',
+  'tel:+1234567890',
+  'WIFI:T:WPA;S:MyNetwork;P:password123;;',
+];
 
 const QRGenerator = () => {
-  const navigate = useNavigate();
   const [text, setText] = useState('');
-  const [qrSize, setQrSize] = useState(200);
-  const [qrUrl, setQrUrl] = useState('');
-  const [error, setError] = useState('');
+  const [size, setSize] = useState(300);
+  const [result, setResult] = useState({}); // from makeQrCode, or { error }
+  const run = useRef(0); // a code that is ready after the input changed is dropped
+
+  const change = (nextText, nextSize = size) => {
+    run.current += 1;
+    setText(nextText);
+    setSize(nextSize);
+    setResult({});
+  };
 
   // Made in the browser: codes often hold passwords, so the text never leaves the page
-  const generateQR = async () => {
-    if (!text.trim()) return;
-    try {
-      setQrUrl(await QRCode.toDataURL(text, { width: qrSize, margin: 2 }));
-      setError('');
-    } catch {
-      setQrUrl('');
-      setError('This text is too long for a QR code.');
-    }
+  const generate = async () => {
+    run.current += 1;
+    const thisRun = run.current;
+    const next = await makeQrCode(text, size).catch(() => ({ error: 'This text is too long for a QR code.' }));
+    if (run.current === thisRun) setResult(next);
   };
 
-  const downloadQR = () => {
-    if (!qrUrl) return;
-
-    const link = document.createElement('a');
-    link.href = qrUrl;
-    link.download = 'qrcode.png';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const describe = () => {
+    if (!result.url) return '';
+    const made = `QR code made, ${result.size} by ${result.size} pixels.`;
+    return result.raised ? `${made} That is larger than you asked for: with this much text, a smaller code would be hard to scan.` : made;
   };
-
-  const clearAll = () => {
-    setText('');
-    setQrUrl('');
-    setError('');
-    setQrSize(200);
-  };
-
-  const examples = [
-    'https://thepk.in',
-    'Hello World!',
-    'mailto:example@email.com',
-    'tel:+1234567890',
-    'WIFI:T:WPA;S:MyNetwork;P:password123;;'
-  ];
 
   return (
-    <div className="tool-page">
-      <div className="tool-header">
-        <button 
-          className="back-button" 
-          onClick={() => navigate('/tools')}
-        >
-          ← Back to Tools
+    <ToolPage
+      title="QR Code Generator"
+      intro="Make QR codes for links, text, contacts and WiFi logins. Codes are made in your browser and nothing you type is sent anywhere."
+    >
+      <div className="tool-group">
+        <label htmlFor="text">Text or link</label>
+        <textarea
+          id="text"
+          className="tool-field"
+          value={text}
+          onChange={(e) => change(e.target.value)}
+          placeholder="https://example.com"
+          rows={4}
+        />
+        <Examples examples={EXAMPLES} onPick={(example) => change(example)} />
+      </div>
+
+      <div className="tool-group">
+        <label htmlFor="size">Largest size: {size} pixels</label>
+        <input type="range" id="size" min="100" max="800" step="10" value={size} onChange={(e) => change(text, Number(e.target.value))} />
+      </div>
+
+      <div className="tool-actions">
+        <button type="button" className="tool-btn is-main generate-button" onClick={generate} disabled={!text.trim()}>
+          Generate QR Code
         </button>
-        <h1 className="tool-page-title">QR Code Generator</h1>
+        <button type="button" className="tool-btn" onClick={() => change('')}>
+          Clear All
+        </button>
       </div>
 
-      <div className="tool-content">
-        <div className="tool-description">
-          <p>
-            Generate QR codes from text, URLs, or other data. Perfect for sharing links, 
-            contact information, WiFi credentials, and more. Codes are made in your browser and
-            nothing you type is sent anywhere.
-          </p>
-        </div>
-
-        <div className="tool-interface">
-          <div className="input-section">
-            <label htmlFor="text">Enter text or URL:</label>
-            <textarea
-              id="text"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Enter text, URL, or other data..."
-              rows={4}
-            />
-            
-            <div className="size-control">
-              <label htmlFor="size">QR Code Size: {qrSize}px</label>
-              <input
-                type="range"
-                id="size"
-                min="100"
-                max="500"
-                value={qrSize}
-                onChange={(e) => setQrSize(parseInt(e.target.value))}
-              />
-            </div>
-
-            <div className="examples">
-              <h2>Examples:</h2>
-              <div className="example-buttons">
-                {examples.map((example, index) => (
-                  <button
-                    key={index}
-                    className="example-button"
-                    onClick={() => setText(example)}
-                  >
-                    {example.length > 30 ? example.substring(0, 30) + '...' : example}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="action-buttons">
-              <button
-                className="generate-button"
-                onClick={generateQR}
-                disabled={!text.trim()}
-              >
-                Generate QR Code
-              </button>
-
-              <button
-                className="clear-button"
-                onClick={clearAll}
-              >
-                Clear All
+      <div className="tool-group">
+        <ToolMessage text={describe()} error={result.error} />
+        {result.url && (
+          <>
+            <img src={result.url} alt={`QR code for: ${text.slice(0, 100)}`} className="tool-image qr-image" width={result.size} height={result.size} />
+            <div className="tool-actions">
+              <button type="button" className="tool-btn download-button" onClick={() => download(result.url, 'qrcode.png')}>
+                Download PNG
               </button>
             </div>
-          </div>
-
-          <div className="output-section">
-            <label htmlFor="qr-code">Generated QR Code:</label>
-            <div className="qr-container">
-              {qrUrl ? (
-                <div className="qr-display">
-                  <img 
-                    src={qrUrl} 
-                    alt="Generated QR Code"
-                    className="qr-image"
-                  />
-                  <div className="qr-actions">
-                    <button 
-                      className="download-button"
-                      onClick={downloadQR}
-                    >
-                      Download PNG
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="qr-placeholder">
-                  <p role={error ? 'alert' : undefined}>{error || 'Your QR code will appear here'}</p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="tool-info">
-          <h2>QR Code Types</h2>
-          <ul>
-            <li><strong>URL:</strong> Direct links to websites</li>
-            <li><strong>Text:</strong> Plain text messages</li>
-            <li><strong>Email:</strong> mailto: links for email addresses</li>
-            <li><strong>Phone:</strong> tel: links for phone numbers</li>
-            <li><strong>WiFi:</strong> WIFI:T:WPA;S:NetworkName;P:Password;;</li>
-            <li><strong>SMS:</strong> sms: links for text messages</li>
-            <li><strong>Contact:</strong> vCard format for contact information</li>
-          </ul>
-        </div>
+          </>
+        )}
       </div>
-    </div>
+
+      <ToolNotes
+        title="What a QR Code Can Hold"
+        items={[
+          ['Link', 'https://example.com'],
+          ['Email', 'mailto:name@example.com'],
+          ['Phone', 'tel:+1234567890'],
+          ['Text message', 'sms:+1234567890'],
+          ['WiFi', 'WIFI:T:WPA;S:NetworkName;P:Password;;'],
+          ['Contact', 'A vCard, starting with BEGIN:VCARD'],
+          ['Plain text', 'Anything else. Shorter text makes a code that is easier to scan'],
+        ]}
+      />
+    </ToolPage>
   );
 };
 

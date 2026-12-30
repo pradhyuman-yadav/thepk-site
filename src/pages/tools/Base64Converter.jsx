@@ -1,485 +1,230 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { CopyButton, SavedList, ToggleGroup, ToolMessage, ToolNotes, ToolPage } from '../../components/ToolUi';
+import { decodeText, encodeText, imageFileName, parseImageUrl } from '../../utils/base64';
+import { download } from '../../utils/download';
+import { useSavedItems } from '../../utils/useSavedItems';
 
-const Base64Converter = () => {
-  const navigate = useNavigate();
-  const [input, setInput] = useState('');
-  const [output, setOutput] = useState('');
-  const [mode, setMode] = useState('encode');
-  const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('converter');
-  const [savedConversions, setSavedConversions] = useState(
-    JSON.parse(localStorage.getItem('base64Conversions')) || []
+const MODES = {
+  encode: { label: 'Encode Text', convert: encodeText, about: 'Turns text into standard Base64. Any language and symbol works.' },
+  decode: { label: 'Decode Text', convert: decodeText, about: 'Turns Base64 back into text.' },
+  encodeURL: {
+    label: 'URL-Safe Encode',
+    convert: (text) => encodeText(text, { urlSafe: true }),
+    about: 'Uses - and _ instead of + and /, and leaves out the padding (=), so the result fits in a web address.',
+  },
+  decodeURL: { label: 'URL-Safe Decode', convert: decodeText, about: 'Turns URL-safe Base64 back into text.' },
+};
+
+const OLD_LIMIT = 50; // earlier versions of this page kept only this many characters
+
+const cleanSaved = ({ id, mode, input, output, timestamp, complete }) => {
+  if (!id || !Object.hasOwn(MODES, mode) || typeof input !== 'string' || typeof output !== 'string') return null;
+  const cut = !complete && (input.length === OLD_LIMIT || output.length === OLD_LIMIT);
+  return { id, mode, input, output, complete: !cut, timestamp: String(timestamp ?? '') };
+};
+
+const describeSaved = ({ mode, input }) => `${MODES[mode].label}: ${input.length > 80 ? `${input.slice(0, 80)}...` : input}`;
+
+const TextConverter = ({ mode, setMode, input, setInput, result, setResult, saved }) => {
+  const change = (text, nextMode = mode) => {
+    setInput(text);
+    setMode(nextMode);
+    setResult({});
+  };
+
+  const convert = () => {
+    try {
+      setResult({ output: MODES[mode].convert(input), text: 'Done.' });
+    } catch (error) {
+      setResult({ error: error.message });
+    }
+  };
+
+  const save = () =>
+    setResult({
+      output: result.output,
+      ...(saved.add({ mode, input, output: result.output, complete: true })
+        ? { text: 'Saved in this browser.' }
+        : { error: 'Not saved: this browser has no storage left for this site, or blocks it.' }),
+    });
+
+  return (
+    <>
+      <div className="tool-group">
+        <ToggleGroup
+          label="Conversion"
+          value={mode}
+          onChange={(next) => change(input, next)}
+          options={Object.entries(MODES).map(([id, { label }]) => [id, label])}
+        />
+        <p>{MODES[mode].about}</p>
+      </div>
+      <div className="tool-group">
+        <label htmlFor="input-text">Input</label>
+        <textarea
+          id="input-text"
+          className="tool-field"
+          value={input}
+          onChange={(e) => change(e.target.value)}
+          placeholder={mode.startsWith('encode') ? 'Text to encode' : 'Base64 to decode'}
+          spellCheck={false}
+          rows={6}
+        />
+        <div className="tool-actions">
+          <button type="button" className="tool-btn is-main" onClick={convert} disabled={!input}>
+            {mode.startsWith('encode') ? 'Encode' : 'Decode'}
+          </button>
+          <button type="button" className="tool-btn" onClick={() => change('')}>
+            Clear All
+          </button>
+        </div>
+        <ToolMessage text={result.text} error={result.error} />
+      </div>
+      <div className="tool-group">
+        <label htmlFor="output-text">Output</label>
+        <textarea
+          id="output-text"
+          className="tool-field"
+          value={result.output ?? ''}
+          readOnly
+          placeholder="The result will appear here"
+          spellCheck={false}
+          rows={6}
+        />
+        <div className="tool-actions">
+          <CopyButton text={result.output} label="Copy Output" disabled={!result.output} />
+          <button type="button" className="tool-btn" onClick={save} disabled={!result.output}>
+            Save Conversion
+          </button>
+        </div>
+      </div>
+    </>
   );
+};
 
-  const encode = () => {
-    if (!input.trim()) {
-      setError('Please enter text to encode');
-      return;
-    }
+const ImageConverter = () => {
+  const [pasted, setPasted] = useState('');
+  const [image, setImage] = useState({}); // { url, name } or { error }
 
-    try {
-      const encoded = btoa(unescape(encodeURIComponent(input)));
-      setOutput(encoded);
-      setError(null);
-    } catch {
-      setError('Failed to encode. Please check your input.');
-    }
-  };
-
-  const decode = () => {
-    if (!input.trim()) {
-      setError('Please enter Base64 to decode');
-      return;
-    }
-
-    try {
-      const decoded = decodeURIComponent(escape(atob(input)));
-      setOutput(decoded);
-      setError(null);
-    } catch {
-      setError('Invalid Base64 format. Please check your input.');
-    }
-  };
-
-  const encodeToURL = () => {
-    if (!input.trim()) {
-      setError('Please enter text to encode');
-      return;
-    }
-
-    try {
-      const encoded = btoa(unescape(encodeURIComponent(input)))
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_')
-        .replace(/=/g, '');
-      setOutput(encoded);
-      setError(null);
-    } catch {
-      setError('Failed to encode. Please check your input.');
-    }
-  };
-
-  const decodeFromURL = () => {
-    if (!input.trim()) {
-      setError('Please enter URL-safe Base64 to decode');
-      return;
-    }
-
-    try {
-      let base64 = input.replace(/-/g, '+').replace(/_/g, '/');
-      const padding = 4 - (base64.length % 4);
-      if (padding !== 4) {
-        base64 += '='.repeat(padding);
-      }
-      const decoded = decodeURIComponent(escape(atob(base64)));
-      setOutput(decoded);
-      setError(null);
-    } catch {
-      setError('Invalid URL-safe Base64 format. Please check your input.');
-    }
-  };
-
-  const encodeImage = (e) => {
-    const file = e.target.files[0];
+  const readFile = (file) => {
     if (!file) return;
-
+    if (!file.type.startsWith('image/')) {
+      setImage({ error: `${file.name} is not an image.` });
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const base64String = event.target.result;
-        setOutput(base64String);
-        setError(null);
-      } catch {
-        setError('Failed to encode image.');
-      }
-    };
+    reader.onload = () => setImage({ url: reader.result, name: file.name });
+    reader.onerror = () => setImage({ error: `${file.name} could not be read.` });
     reader.readAsDataURL(file);
   };
 
-  const decodeImage = () => {
-    if (!input.trim()) {
-      setError('Please enter Base64 image data to decode');
-      return;
-    }
-
-    try {
-      if (!input.startsWith('data:image')) {
-        setError('Invalid image Base64 format. Should start with "data:image"');
-        return;
-      }
-      setOutput(input);
-      setError(null);
-    } catch {
-      setError('Failed to process image data.');
-    }
-  };
-
-  const downloadImage = () => {
-    if (!output.startsWith('data:image')) {
-      setError('No valid image data to download');
-      return;
-    }
-
-    const link = document.createElement('a');
-    link.href = output;
-    link.download = 'image.png';
-    link.click();
-  };
-
-  const copyToClipboard = () => {
-    navigator.clipboard.writeText(output);
-    alert('Copied to clipboard!');
-  };
-
-  const saveConversion = () => {
-    if (!input.trim() || !output.trim()) {
-      setError('Nothing to save');
-      return;
-    }
-
-    const conversion = {
-      id: Date.now(),
-      input: input.substring(0, 50),
-      output: output.substring(0, 50),
-      mode,
-      timestamp: new Date().toLocaleString()
-    };
-
-    const updated = [conversion, ...savedConversions];
-    setSavedConversions(updated);
-    localStorage.setItem('base64Conversions', JSON.stringify(updated));
-    alert('Conversion saved successfully!');
-  };
-
-  const deleteConversion = (id) => {
-    const updated = savedConversions.filter(c => c.id !== id);
-    setSavedConversions(updated);
-    localStorage.setItem('base64Conversions', JSON.stringify(updated));
-  };
-
-  const loadConversion = (conversion) => {
-    setMode(conversion.mode);
-    // We only save snippets, so show what was saved
-    alert(`Saved at ${conversion.timestamp}\nInput: ${conversion.input}...\nOutput: ${conversion.output}...`);
-  };
-
-  const clearAll = () => {
-    setInput('');
-    setOutput('');
-    setError(null);
-  };
-
-  const handleExecute = () => {
-    if (mode === 'encode') {
-      encode();
-    } else if (mode === 'decode') {
-      decode();
-    } else if (mode === 'encodeURL') {
-      encodeToURL();
-    } else if (mode === 'decodeURL') {
-      decodeFromURL();
-    }
+  const showPasted = () => {
+    const url = parseImageUrl(pasted);
+    setImage(url ? { url, name: imageFileName(url) } : { error: 'Image data has to start with "data:image/", such as data:image/png;base64,' });
   };
 
   return (
-    <div className="tool-page">
-      <div className="tool-header">
-        <button
-          className="back-button"
-          onClick={() => navigate('/tools')}
-        >
-          ← Back to Tools
-        </button>
-        <h1 className="tool-page-title">Base64 Encoder/Decoder</h1>
+    <>
+      <div className="tool-group">
+        <label htmlFor="image-input">Image to Base64</label>
+        <input id="image-input" type="file" accept="image/*" className="tool-field" onChange={(e) => readFile(e.target.files[0])} />
       </div>
-
-      <div className="tool-content">
-        <div className="tool-description">
-          <p>
-            Convert text and images to and from Base64 encoding. Supports standard Base64,
-            URL-safe Base64, and image to Base64 conversion. Save frequently used conversions for quick access.
-          </p>
-        </div>
-
-        <div className="base64-converter-container">
-          {/* Mode Selection */}
-          <div className="mode-selector">
-            <h2>Conversion Mode</h2>
-            <div className="mode-buttons">
-              <button
-                className={`mode-button ${mode === 'encode' ? 'active' : ''}`}
-                onClick={() => { setMode('encode'); setError(null); }}
-              >
-                Encode Text
-              </button>
-              <button
-                className={`mode-button ${mode === 'decode' ? 'active' : ''}`}
-                onClick={() => { setMode('decode'); setError(null); }}
-              >
-                Decode Text
-              </button>
-              <button
-                className={`mode-button ${mode === 'encodeURL' ? 'active' : ''}`}
-                onClick={() => { setMode('encodeURL'); setError(null); }}
-              >
-                URL-Safe Encode
-              </button>
-              <button
-                className={`mode-button ${mode === 'decodeURL' ? 'active' : ''}`}
-                onClick={() => { setMode('decodeURL'); setError(null); }}
-              >
-                URL-Safe Decode
-              </button>
-            </div>
-          </div>
-
-          {/* Tabs */}
-          <div className="base64-tabs">
-            <button
-              className={`base64-tab-button ${activeTab === 'converter' ? 'active' : ''}`}
-              onClick={() => setActiveTab('converter')}
-            >
-              Converter
-            </button>
-            <button
-              className={`base64-tab-button ${activeTab === 'image' ? 'active' : ''}`}
-              onClick={() => setActiveTab('image')}
-            >
-              Image Converter
-            </button>
-            <button
-              className={`base64-tab-button ${activeTab === 'saved' ? 'active' : ''}`}
-              onClick={() => setActiveTab('saved')}
-            >
-              Saved ({savedConversions.length})
-            </button>
-          </div>
-
-          {/* Tab Content */}
-          <div className="base64-tab-content">
-            {activeTab === 'converter' && (
-              <div className="converter-section">
-                <div className="converter-area">
-                  <label htmlFor="input-text">Input:</label>
-                  <textarea
-                    id="input-text"
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    placeholder="Enter text to encode or Base64 to decode..."
-                    className="converter-textarea"
-                  />
-                </div>
-
-                <div className="converter-buttons">
-                  <button className="convert-button" onClick={handleExecute}>
-                    {mode === 'encode' ? 'Encode' : mode === 'decode' ? 'Decode' : mode === 'encodeURL' ? 'Encode (URL-Safe)' : 'Decode (URL-Safe)'}
-                  </button>
-                  <button className="clear-button" onClick={clearAll}>
-                    Clear All
-                  </button>
-                </div>
-
-                {error && (
-                  <div className="error-message">
-                    <strong>Error:</strong> {error}
-                  </div>
-                )}
-
-                {output && (
-                  <div className="output-section">
-                    <label htmlFor="output-text">Output:</label>
-                    <textarea
-                      id="output-text"
-                      value={output}
-                      readOnly
-                      className="converter-textarea output-textarea"
-                    />
-                    <div className="output-actions">
-                      <button className="copy-button" onClick={copyToClipboard}>
-                        Copy Output
-                      </button>
-                      <button className="save-button" onClick={saveConversion}>
-                        Save Conversion
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="info-box">
-                  <h3>Mode Information:</h3>
-                  {mode === 'encode' && (
-                    <p><strong>Encode Text:</strong> Converts regular text to Base64 format. Supports Unicode characters.</p>
-                  )}
-                  {mode === 'decode' && (
-                    <p><strong>Decode Text:</strong> Converts Base64 encoded text back to readable format.</p>
-                  )}
-                  {mode === 'encodeURL' && (
-                    <p><strong>URL-Safe Encode:</strong> Creates Base64 suitable for URLs by replacing +, /, and = characters.</p>
-                  )}
-                  {mode === 'decodeURL' && (
-                    <p><strong>URL-Safe Decode:</strong> Decodes URL-safe Base64 back to original text.</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'image' && (
-              <div className="image-section">
-                <div className="image-converter-area">
-                  <h2>Image to Base64</h2>
-                  <div className="file-input-wrapper">
-                    <label htmlFor="image-input">Select Image:</label>
-                    <input
-                      id="image-input"
-                      type="file"
-                      accept="image/*"
-                      onChange={encodeImage}
-                      className="file-input"
-                    />
-                  </div>
-
-                  {output && output.startsWith('data:image') && (
-                    <div className="image-preview-section">
-                      <div className="image-preview">
-                        <img src={output} alt="Encoded" className="preview-img" />
-                      </div>
-                      <div className="image-base64-output">
-                        <label>Base64 Output:</label>
-                        <textarea
-                          value={output}
-                          readOnly
-                          className="converter-textarea"
-                          style={{ maxHeight: '200px' }}
-                        />
-                        <div className="image-actions">
-                          <button className="copy-button" onClick={copyToClipboard}>
-                            Copy Base64
-                          </button>
-                          <button className="download-button" onClick={downloadImage}>
-                            Download Image
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {error && (
-                    <div className="error-message">
-                      <strong>Error:</strong> {error}
-                    </div>
-                  )}
-                </div>
-
-                <div className="base64-to-image">
-                  <h2>Base64 to Image</h2>
-                  <label htmlFor="base64-input">Paste Base64 Image Data:</label>
-                  <textarea
-                    id="base64-input"
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    placeholder="Paste Base64 image data (starting with 'data:image')..."
-                    className="converter-textarea"
-                  />
-                  <button className="convert-button" onClick={decodeImage}>
-                    Preview Image
-                  </button>
-
-                  {output && output.startsWith('data:image') && (
-                    <div className="image-result">
-                      <img src={output} alt="Decoded" className="result-img" />
-                      <button className="download-button" onClick={downloadImage}>
-                        Download Image
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'saved' && (
-              <div className="saved-section">
-                {savedConversions.length === 0 ? (
-                  <p className="no-items">No saved conversions yet</p>
-                ) : (
-                  <div className="saved-list">
-                    {savedConversions.map((conversion) => (
-                      <div key={conversion.id} className="saved-conversion-item">
-                        <div className="conversion-info">
-                          <div className="conversion-mode-badge">{conversion.mode === 'encode' ? '→' : '←'} {conversion.mode}</div>
-                          <div className="conversion-details">
-                            <p><strong>Input:</strong> {conversion.input}</p>
-                            <p><strong>Output:</strong> {conversion.output}</p>
-                            <span className="conversion-time">{conversion.timestamp}</span>
-                          </div>
-                        </div>
-                        <div className="conversion-actions">
-                          <button
-                            className="action-btn load-btn"
-                            onClick={() => loadConversion(conversion)}
-                            title="Load conversion"
-                          >
-                            Info
-                          </button>
-                          <button
-                            className="action-btn delete-btn"
-                            onClick={() => deleteConversion(conversion.id)}
-                            title="Delete conversion"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="tool-info">
-          <h2>Base64 Converter Features</h2>
-          <ul>
-            <li><strong>Text Encoding/Decoding:</strong> Convert text to and from standard Base64</li>
-            <li><strong>URL-Safe Encoding:</strong> Create Base64 suitable for use in URLs and filenames</li>
-            <li><strong>Image Support:</strong> Convert images to Base64 and vice versa</li>
-            <li><strong>Image Preview:</strong> View images before and after conversion</li>
-            <li><strong>File Download:</strong> Download decoded images directly</li>
-            <li><strong>Unicode Support:</strong> Handles special characters and emojis correctly</li>
-            <li><strong>Copy to Clipboard:</strong> Quickly copy results for use elsewhere</li>
-            <li><strong>Conversion History:</strong> Save and manage previous conversions</li>
-          </ul>
-        </div>
-
-        <div className="base64-guide">
-          <h2>What is Base64?</h2>
-          <p>
-            Base64 is a binary-to-text encoding scheme that represents binary data in an ASCII string format.
-            It uses 64 printable ASCII characters to encode data, making it safe for transmission over text-based protocols.
-          </p>
-
-          <h3>Use Cases:</h3>
-          <ul>
-            <li><strong>Email Attachments:</strong> Email systems traditionally only support ASCII text, so attachments are Base64 encoded</li>
-            <li><strong>Data URLs:</strong> Embedding images directly in HTML/CSS without separate file requests</li>
-            <li><strong>API Communication:</strong> Sending binary data through REST APIs as text</li>
-            <li><strong>Configuration Files:</strong> Storing sensitive data like passwords in configuration files</li>
-            <li><strong>URL Encoding:</strong> Safe transmission of binary data in URLs</li>
-            <li><strong>Web Authentication:</strong> Basic authentication credentials are Base64 encoded</li>
-          </ul>
-
-          <h3>Base64 Character Set:</h3>
-          <p><code>ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=</code></p>
-
-          <h3>Standard vs URL-Safe Base64:</h3>
-          <ul>
-            <li><strong>Standard:</strong> Uses +, /, and = characters</li>
-            <li><strong>URL-Safe:</strong> Replaces + with -, / with _, and removes padding (=)</li>
-          </ul>
+      <div className="tool-group">
+        <label htmlFor="base64-input">Base64 to image</label>
+        <textarea
+          id="base64-input"
+          className="tool-field"
+          value={pasted}
+          onChange={(e) => {
+            setPasted(e.target.value);
+            setImage({});
+          }}
+          placeholder="data:image/png;base64,..."
+          spellCheck={false}
+          rows={4}
+        />
+        <div className="tool-actions">
+          <button type="button" className="tool-btn is-main" onClick={showPasted} disabled={!pasted.trim()}>
+            Show Image
+          </button>
         </div>
       </div>
-    </div>
+      <ToolMessage text={image.url && `Image ready: ${image.name}`} error={image.error} />
+      {image.url && (
+        <div className="tool-group">
+          <img
+            src={image.url}
+            alt="The converted file"
+            className="tool-image"
+            onError={() => setImage({ error: 'This data does not hold an image that this browser can show.' })}
+          />
+          <label htmlFor="image-output">Base64 of the image</label>
+          <textarea id="image-output" className="tool-field" value={image.url} readOnly rows={5} />
+          <div className="tool-actions">
+            <CopyButton text={image.url} label="Copy Base64" />
+            <button type="button" className="tool-btn" onClick={() => download(image.url, image.name)}>
+              Download Image
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+const Base64Converter = () => {
+  const [tab, setTab] = useState('text');
+  const [mode, setMode] = useState('encode');
+  const [input, setInput] = useState('');
+  const [result, setResult] = useState({}); // { output, text, error }
+  const saved = useSavedItems('base64Conversions', cleanSaved);
+
+  const load = (item) => {
+    setMode(item.mode);
+    setInput(item.input);
+    setResult(
+      item.complete
+        ? { output: item.output, text: 'Loaded.' }
+        : { text: `Loaded. This is an older entry: only the first ${OLD_LIMIT} characters were kept.` }
+    );
+    setTab('text');
+  };
+
+  return (
+    <ToolPage
+      title="Base64 Converter"
+      intro="Turn text and images into Base64 and back, standard or URL-safe. Everything happens in your browser."
+    >
+      <ToggleGroup
+        label="View"
+        value={tab}
+        onChange={setTab}
+        options={[
+          ['text', 'Text'],
+          ['image', 'Images'],
+          ['saved', `Saved (${saved.items.length})`],
+        ]}
+      />
+
+      {tab === 'text' && <TextConverter {...{ mode, setMode, input, setInput, result, setResult, saved }} />}
+      {tab === 'image' && <ImageConverter />}
+      {tab === 'saved' && (
+        <SavedList items={saved.items} empty="No saved conversions yet." describe={describeSaved} onLoad={load} onDelete={saved.remove} />
+      )}
+
+      <ToolNotes
+        title="What Is Base64?"
+        intro="Base64 writes any data, such as an image, with 64 plain characters, so that it survives in places that only accept text. The result is about a third longer than the original."
+        items={[
+          ['Email', 'Attachments travel as Base64'],
+          ['Data URLs', 'Small images can sit inside HTML or CSS'],
+          ['APIs', 'Files can be sent inside JSON'],
+          ['Characters', 'A to Z, a to z, 0 to 9, + and /, with = to fill up the end'],
+          ['URL-safe', 'Uses - for + and _ for /, without the = at the end'],
+          ['Not encryption', 'Anyone can decode Base64. Do not use it to protect passwords or other secrets'],
+        ]}
+      />
+    </ToolPage>
   );
 };
 

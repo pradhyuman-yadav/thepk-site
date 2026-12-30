@@ -1,580 +1,304 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { CopyButton, Examples, SavedList, ToggleGroup, ToolMessage, ToolNotes, ToolPage } from '../../components/ToolUi';
+import { METHODS, hasBody, sendRequest } from '../../utils/apiRequest';
+import { checkJson, formatJson } from '../../utils/jsonText';
+import { useSavedItems } from '../../utils/useSavedItems';
 
-const APITester = () => {
-  const navigate = useNavigate();
-  const [url, setUrl] = useState('');
-  const [method, setMethod] = useState('GET');
-  const [headers, setHeaders] = useState([{ key: '', value: '' }]);
-  const [body, setBody] = useState('');
-  const [params, setParams] = useState([{ key: '', value: '' }]);
-  const [response, setResponse] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [responseTime, setResponseTime] = useState(null);
-  const [statusCode, setStatusCode] = useState(null);
-  const [activeTab, setActiveTab] = useState('headers');
-  const [responseTab, setResponseTab] = useState('body');
-  const [savedRequests, setSavedRequests] = useState(
-    JSON.parse(localStorage.getItem('apiRequests')) || []
-  );
+const EMPTY_ROWS = [{ key: '', value: '' }];
+const EMPTY_REQUEST = { url: '', method: 'GET', headers: EMPTY_ROWS, params: EMPTY_ROWS, body: '' };
 
-  const addHeaderRow = () => {
-    setHeaders([...headers, { key: '', value: '' }]);
-  };
+const SAMPLES = {
+  'Sample GET': { url: 'https://jsonplaceholder.typicode.com/posts/1' },
+  'Sample POST': {
+    url: 'https://jsonplaceholder.typicode.com/posts',
+    method: 'POST',
+    body: JSON.stringify({ title: 'foo', body: 'bar', userId: 1 }, null, 2),
+  },
+  'GitHub API': { url: 'https://api.github.com/users/github' },
+};
 
-  const removeHeaderRow = (index) => {
-    setHeaders(headers.filter((_, i) => i !== index));
-  };
+const cleanRows = (rows) => {
+  const usable = (Array.isArray(rows) ? rows : [])
+    .filter((row) => typeof row?.key === 'string' && typeof row.value === 'string')
+    .map(({ key, value }) => ({ key, value }));
+  return usable.length ? usable : EMPTY_ROWS;
+};
 
-  const updateHeader = (index, field, value) => {
-    const newHeaders = [...headers];
-    newHeaders[index][field] = value;
-    setHeaders(newHeaders);
-  };
-
-  const addParamRow = () => {
-    setParams([...params, { key: '', value: '' }]);
-  };
-
-  const removeParamRow = (index) => {
-    setParams(params.filter((_, i) => i !== index));
-  };
-
-  const updateParam = (index, field, value) => {
-    const newParams = [...params];
-    newParams[index][field] = value;
-    setParams(newParams);
-  };
-
-  const buildUrlWithParams = () => {
-    let finalUrl = url;
-    const queryParams = params.filter(p => p.key && p.value);
-
-    if (queryParams.length > 0) {
-      const queryString = queryParams
-        .map(p => `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`)
-        .join('&');
-      finalUrl += (finalUrl.includes('?') ? '&' : '?') + queryString;
-    }
-
-    return finalUrl;
-  };
-
-  const buildHeaders = () => {
-    const headerObj = {};
-    headers.forEach(h => {
-      if (h.key && h.value) {
-        headerObj[h.key] = h.value;
-      }
-    });
-    return headerObj;
-  };
-
-  const sendRequest = async () => {
-    if (!url.trim()) {
-      setError('Please enter a valid URL');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    setResponse(null);
-    setStatusCode(null);
-    setResponseTime(null);
-
-    try {
-      const startTime = performance.now();
-      const finalUrl = buildUrlWithParams();
-      const requestOptions = {
+const cleanSaved = ({ id, url, method, headers, params, body, timestamp }) =>
+  id && typeof url === 'string' && METHODS.includes(method)
+    ? {
+        id,
+        url,
         method,
-        headers: buildHeaders(),
-      };
-
-      if (['POST', 'PUT', 'PATCH'].includes(method) && body.trim()) {
-        try {
-          requestOptions.body = body;
-        } catch {
-          setError('Invalid request body');
-          setLoading(false);
-          return;
-        }
+        headers: cleanRows(headers),
+        params: cleanRows(params),
+        body: typeof body === 'string' ? body : '',
+        timestamp: String(timestamp ?? ''),
       }
+    : null;
 
-      const res = await fetch(finalUrl, requestOptions);
-      const endTime = performance.now();
-
-      const contentType = res.headers.get('content-type');
-      let responseData;
-
-      if (contentType && contentType.includes('application/json')) {
-        responseData = await res.json();
-      } else if (contentType && contentType.includes('text')) {
-        responseData = await res.text();
-      } else {
-        responseData = await res.text();
-      }
-
-      setStatusCode(res.status);
-      setResponse({
-        data: responseData,
-        headers: Object.fromEntries(res.headers),
-        status: res.status,
-        statusText: res.statusText
-      });
-      setResponseTime((endTime - startTime).toFixed(2));
-    } catch (err) {
-      setError(err.message || 'Failed to send request. Check URL and CORS settings.');
-    } finally {
-      setLoading(false);
-    }
+/** Name and value pairs. `noun` is "Header" or "Parameter". */
+const RowEditor = ({ noun, rows, onChange }) => {
+  const update = (index, change) => onChange(rows.map((row, i) => (i === index ? { ...row, ...change } : row)));
+  const remove = (event, index) => {
+    // This button is about to go: keep the focus close by
+    event.currentTarget.closest('.tool-group').querySelector('.add-row').focus();
+    onChange(rows.filter((_, i) => i !== index));
   };
-
-  const formatJson = (jsonString) => {
-    try {
-      return JSON.stringify(JSON.parse(jsonString), null, 2);
-    } catch {
-      return jsonString;
-    }
-  };
-
-  const saveRequest = () => {
-    if (!url.trim()) {
-      setError('Please enter a URL before saving');
-      return;
-    }
-
-    const request = {
-      id: Date.now(),
-      name: `${method} ${url}`,
-      url,
-      method,
-      headers,
-      body,
-      params,
-      timestamp: new Date().toLocaleString()
-    };
-
-    const updated = [request, ...savedRequests];
-    setSavedRequests(updated);
-    localStorage.setItem('apiRequests', JSON.stringify(updated));
-    alert('Request saved successfully!');
-  };
-
-  const loadRequest = (req) => {
-    setUrl(req.url);
-    setMethod(req.method);
-    setHeaders(req.headers);
-    setBody(req.body);
-    setParams(req.params);
-  };
-
-  const deleteRequest = (id) => {
-    const updated = savedRequests.filter(r => r.id !== id);
-    setSavedRequests(updated);
-    localStorage.setItem('apiRequests', JSON.stringify(updated));
-  };
-
-  const copyToClipboard = (text) => {
-    navigator.clipboard.writeText(text);
-    alert('Copied to clipboard!');
-  };
-
-  const getStatusColor = (code) => {
-    if (code >= 200 && code < 300) return '#4CAF50';
-    if (code >= 300 && code < 400) return '#2196F3';
-    if (code >= 400 && code < 500) return '#FF9800';
-    return '#F44336';
-  };
-
-  const loadSampleRequest = (type) => {
-    const samples = {
-      jsonplaceholder: {
-        url: 'https://jsonplaceholder.typicode.com/posts/1',
-        method: 'GET'
-      },
-      postData: {
-        url: 'https://jsonplaceholder.typicode.com/posts',
-        method: 'POST',
-        body: JSON.stringify({ title: 'foo', body: 'bar', userId: 1 }, null, 2)
-      },
-      github: {
-        url: 'https://api.github.com/users/github',
-        method: 'GET'
-      }
-    };
-
-    const sample = samples[type];
-    if (sample) {
-      setUrl(sample.url);
-      setMethod(sample.method);
-      if (sample.body) setBody(sample.body);
-    }
-  };
-
   return (
-    <div className="tool-page">
-      <div className="tool-header">
-        <button
-          className="back-button"
-          onClick={() => navigate('/tools')}
-        >
-          ← Back to Tools
+    <div className="tool-group">
+      {rows.map((row, i) => (
+        <div key={i} className="tool-row is-wrapping">
+          <input
+            type="text"
+            className="tool-field"
+            value={row.key}
+            onChange={(e) => update(i, { key: e.target.value })}
+            placeholder={`${noun} name`}
+            aria-label={`${noun} ${i + 1} name`}
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+          <input
+            type="text"
+            className="tool-field"
+            value={row.value}
+            onChange={(e) => update(i, { value: e.target.value })}
+            placeholder="Value"
+            aria-label={`${noun} ${i + 1} value`}
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+          <button type="button" className="tool-btn" onClick={(e) => remove(e, i)}>
+            Remove <span className="visually-hidden">{noun.toLowerCase()} {i + 1}</span>
+          </button>
+        </div>
+      ))}
+      <div className="tool-actions">
+        <button type="button" className="tool-btn add-row" onClick={() => onChange([...rows, EMPTY_ROWS[0]])}>
+          Add {noun}
         </button>
-        <h1 className="tool-page-title">API Testing Tool</h1>
-      </div>
-
-      <div className="tool-content">
-        <div className="tool-description">
-          <p>
-            Test REST APIs with full support for HTTP methods, headers, parameters, and request bodies.
-            Save requests for later use, view detailed responses, and debug your API integrations.
-          </p>
-        </div>
-
-        <div className="api-tester-container">
-          {/* Request Section */}
-          <div className="api-request-section">
-            <h2>Request</h2>
-
-            {/* URL Bar */}
-            <div className="url-bar">
-              <select
-                value={method}
-                onChange={(e) => setMethod(e.target.value)}
-                className="method-select"
-                aria-label="HTTP method"
-              >
-                <option value="GET">GET</option>
-                <option value="POST">POST</option>
-                <option value="PUT">PUT</option>
-                <option value="PATCH">PATCH</option>
-                <option value="DELETE">DELETE</option>
-                <option value="HEAD">HEAD</option>
-                <option value="OPTIONS">OPTIONS</option>
-              </select>
-              <input
-                type="text"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="Enter API URL (e.g., https://api.example.com/users)"
-                className="url-input"
-                aria-label="Request URL"
-              />
-              <button
-                className="send-button"
-                onClick={sendRequest}
-                disabled={loading}
-              >
-                {loading ? 'Sending...' : 'Send'}
-              </button>
-            </div>
-
-            {/* Sample Requests */}
-            <div className="sample-requests">
-              <button
-                className="sample-button"
-                onClick={() => loadSampleRequest('jsonplaceholder')}
-              >
-                Sample GET
-              </button>
-              <button
-                className="sample-button"
-                onClick={() => loadSampleRequest('postData')}
-              >
-                Sample POST
-              </button>
-              <button
-                className="sample-button"
-                onClick={() => loadSampleRequest('github')}
-              >
-                GitHub API
-              </button>
-            </div>
-
-            {/* Tabs */}
-            <div className="api-tabs">
-              <button
-                className={`tab-button ${activeTab === 'headers' ? 'active' : ''}`}
-                onClick={() => setActiveTab('headers')}
-              >
-                Headers ({headers.filter(h => h.key).length})
-              </button>
-              <button
-                className={`tab-button ${activeTab === 'params' ? 'active' : ''}`}
-                onClick={() => setActiveTab('params')}
-              >
-                Params ({params.filter(p => p.key).length})
-              </button>
-              <button
-                className={`tab-button ${activeTab === 'body' ? 'active' : ''}`}
-                onClick={() => setActiveTab('body')}
-              >
-                Body
-              </button>
-              <button
-                className={`tab-button ${activeTab === 'saved' ? 'active' : ''}`}
-                onClick={() => setActiveTab('saved')}
-              >
-                Saved ({savedRequests.length})
-              </button>
-            </div>
-
-            {/* Tab Content */}
-            <div className="tab-content">
-              {activeTab === 'headers' && (
-                <div className="headers-section">
-                  <div className="headers-list">
-                    {headers.map((header, index) => (
-                      <div key={index} className="header-row">
-                        <input
-                          type="text"
-                          placeholder="Header Name"
-                          value={header.key}
-                          onChange={(e) => updateHeader(index, 'key', e.target.value)}
-                          aria-label="Header name"
-                          className="header-input"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Value"
-                          value={header.value}
-                          onChange={(e) => updateHeader(index, 'value', e.target.value)}
-                          aria-label="Header value"
-                          className="header-input"
-                        />
-                        <button
-                          className="remove-button"
-                          onClick={() => removeHeaderRow(index)}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <button className="add-button" onClick={addHeaderRow}>
-                    + Add Header
-                  </button>
-                </div>
-              )}
-
-              {activeTab === 'params' && (
-                <div className="params-section">
-                  <div className="params-list">
-                    {params.map((param, index) => (
-                      <div key={index} className="param-row">
-                        <input
-                          type="text"
-                          placeholder="Parameter Name"
-                          value={param.key}
-                          onChange={(e) => updateParam(index, 'key', e.target.value)}
-                          className="param-input"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Value"
-                          value={param.value}
-                          onChange={(e) => updateParam(index, 'value', e.target.value)}
-                          className="param-input"
-                        />
-                        <button
-                          className="remove-button"
-                          onClick={() => removeParamRow(index)}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <button className="add-button" onClick={addParamRow}>
-                    + Add Parameter
-                  </button>
-                </div>
-              )}
-
-              {activeTab === 'body' && (
-                <div className="body-section">
-                  <textarea
-                    value={body}
-                    onChange={(e) => setBody(e.target.value)}
-                    placeholder="Request body (JSON, XML, or plain text)"
-                    className="body-textarea"
-                    disabled={!['POST', 'PUT', 'PATCH'].includes(method)}
-                  />
-                  {!['POST', 'PUT', 'PATCH'].includes(method) && (
-                    <p className="body-note">Body is only used with POST, PUT, and PATCH methods</p>
-                  )}
-                  {body && ['POST', 'PUT', 'PATCH'].includes(method) && (
-                    <button
-                      className="format-button"
-                      onClick={() => setBody(formatJson(body))}
-                    >
-                      Format JSON
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {activeTab === 'saved' && (
-                <div className="saved-section">
-                  {savedRequests.length === 0 ? (
-                    <p className="no-requests">No saved requests yet</p>
-                  ) : (
-                    <div className="saved-list">
-                      {savedRequests.map((req) => (
-                        <div key={req.id} className="saved-item">
-                          <div className="saved-info">
-                            <span className={`method-badge ${req.method}`}>
-                              {req.method}
-                            </span>
-                            <span className="saved-name">{req.name}</span>
-                            <span className="saved-time">{req.timestamp}</span>
-                          </div>
-                          <div className="saved-actions">
-                            <button
-                              className="action-button load"
-                              onClick={() => loadRequest(req)}
-                              title="Load request"
-                            >
-                              Load
-                            </button>
-                            <button
-                              className="action-button delete"
-                              onClick={() => deleteRequest(req.id)}
-                              title="Delete request"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Save Button */}
-            {url && (
-              <button className="save-request-button" onClick={saveRequest}>
-                Save Request
-              </button>
-            )}
-          </div>
-
-          {/* Response Section */}
-          <div className="api-response-section">
-            <h2>Response</h2>
-
-            {error && (
-              <div className="error-box">
-                <strong>Error:</strong> {error}
-              </div>
-            )}
-
-            {statusCode && (
-              <div className="response-meta">
-                <div className="status-info">
-                  <span className="label">Status Code:</span>
-                  <span
-                    className="status-code"
-                    style={{ color: getStatusColor(statusCode) }}
-                  >
-                    {statusCode} {response.statusText}
-                  </span>
-                </div>
-                {responseTime && (
-                  <div className="time-info">
-                    <span className="label">Response Time:</span>
-                    <span className="time-value">{responseTime}ms</span>
-                  </div>
-                )}
-                <div className="size-info">
-                  <span className="label">Size:</span>
-                  <span className="size-value">
-                    {JSON.stringify(response.data).length} bytes
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {response && (
-              <>
-                <div className="response-tabs">
-                  <button
-                    className={`tab-button ${responseTab === 'body' ? 'active' : ''}`}
-                    onClick={() => setResponseTab('body')}
-                  >
-                    Body
-                  </button>
-                  <button
-                    className={`tab-button ${responseTab === 'headers' ? 'active' : ''}`}
-                    onClick={() => setResponseTab('headers')}
-                  >
-                    Headers
-                  </button>
-                </div>
-
-                {responseTab === 'body' && (
-                  <div className="response-body">
-                    <pre className="response-content">
-                      {typeof response.data === 'object'
-                        ? JSON.stringify(response.data, null, 2)
-                        : response.data}
-                    </pre>
-                    <button
-                      className="copy-response-button"
-                      onClick={() => copyToClipboard(
-                        typeof response.data === 'object'
-                          ? JSON.stringify(response.data, null, 2)
-                          : response.data
-                      )}
-                    >
-                      Copy Response
-                    </button>
-                  </div>
-                )}
-
-                {responseTab === 'headers' && (
-                  <div className="response-headers">
-                    <table className="headers-table">
-                      <tbody>
-                        {Object.entries(response.headers).map(([key, value]) => (
-                          <tr key={key}>
-                            <td className="header-key">{key}</td>
-                            <td className="header-value">{String(value)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </>
-            )}
-
-            {!response && !error && !statusCode && (
-              <div className="empty-response">
-                <p>Response will appear here after sending a request</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="tool-info">
-          <h3>API Testing Features</h3>
-          <ul>
-            <li><strong>HTTP Methods:</strong> GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS</li>
-            <li><strong>Headers Management:</strong> Add custom headers for authentication and content negotiation</li>
-            <li><strong>Query Parameters:</strong> Build query strings without manual URL editing</li>
-            <li><strong>Request Body:</strong> Support for JSON, XML, and plain text payloads</li>
-            <li><strong>Response Analysis:</strong> View response body, headers, status code, and timing</li>
-            <li><strong>Request History:</strong> Save and load previous requests for quick testing</li>
-            <li><strong>JSON Formatting:</strong> Auto-format JSON request bodies for readability</li>
-            <li><strong>Sample Requests:</strong> Quick access to popular public APIs for testing</li>
-          </ul>
-        </div>
       </div>
     </div>
+  );
+};
+
+const BodyEditor = ({ method, body, onChange }) => {
+  const used = hasBody(method);
+  const isJson = body.trim() !== '' && !checkJson(body);
+  return (
+    <div className="tool-group">
+      <label htmlFor="request-body">Request body</label>
+      <textarea
+        id="request-body"
+        className="tool-field"
+        value={body}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="JSON, XML or plain text"
+        disabled={!used}
+        spellCheck={false}
+        rows={8}
+      />
+      <p>
+        {used
+          ? 'JSON is sent as application/json unless you set a Content-Type header.'
+          : 'Only POST, PUT and PATCH requests send a body.'}
+      </p>
+      <div className="tool-actions">
+        <button type="button" className="tool-btn" onClick={() => onChange(formatJson(body))} disabled={!used || !isJson}>
+          Format JSON
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const Response = ({ response }) => {
+  const [tab, setTab] = useState('body');
+  return (
+    <>
+      <p>
+        <code>{response.request}</code>
+      </p>
+      <ToggleGroup
+        label="Response view"
+        value={tab}
+        onChange={setTab}
+        options={[
+          ['body', 'Body'],
+          ['headers', `Headers (${response.headers.length})`],
+        ]}
+      />
+      {tab === 'body' && !response.body && <p>The response has no body.</p>}
+      {tab === 'body' && response.body && (
+        <>
+          <pre className="tool-output" tabIndex={0} aria-label="Response body">
+            {response.body}
+          </pre>
+          <div className="tool-actions">
+            <CopyButton text={response.body} label="Copy Response" />
+          </div>
+        </>
+      )}
+      {tab === 'headers' && (
+        <>
+          <table className="tool-table">
+            <thead>
+              <tr>
+                <th scope="col">Header</th>
+                <th scope="col">Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {response.headers.map(([name, value]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td>{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>Browsers only show pages the headers that the API allows them to see.</p>
+        </>
+      )}
+    </>
+  );
+};
+
+const APITester = () => {
+  const [request, setRequest] = useState(EMPTY_REQUEST);
+  const [tab, setTab] = useState('headers');
+  const [result, setResult] = useState({}); // { response } or { error }
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState({}); // about saving
+  const saved = useSavedItems('apiRequests', cleanSaved);
+
+  const { url, method, headers, params, body } = request;
+  const change = (part) => setRequest({ ...request, ...part });
+  const countNamed = (rows) => rows.filter((row) => row.key.trim()).length;
+
+  const send = async (event) => {
+    event.preventDefault();
+    setLoading(true);
+    setResult({});
+    setResult(
+      await sendRequest(request).then(
+        (response) => ({ response }),
+        (error) => ({ error: error.message })
+      )
+    );
+    setLoading(false);
+  };
+
+  const save = () =>
+    setNotice(
+      saved.add(request)
+        ? { text: 'Request saved in this browser.' }
+        : { error: 'The request was not saved: this browser has no storage left for this site, or blocks it.' }
+    );
+
+  const load = (next) => {
+    setRequest({ ...EMPTY_REQUEST, ...next });
+    setNotice({});
+    setTab(next.body ? 'body' : 'headers');
+  };
+
+  const { response, error } = result;
+
+  return (
+    <ToolPage
+      title="API Testing Tool"
+      intro="Send a request to an API and read its response. Requests go straight from your browser to the address you enter."
+    >
+      <section className="tool-group">
+        <h2>Request</h2>
+        <form className="tool-row is-wrapping" onSubmit={send}>
+          <select className="tool-field" value={method} onChange={(e) => change({ method: e.target.value })} aria-label="HTTP method">
+            {METHODS.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+          <input
+            type="text"
+            inputMode="url"
+            className="tool-field"
+            value={url}
+            onChange={(e) => change({ url: e.target.value })}
+            placeholder="https://api.example.com/users"
+            aria-label="Request URL"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="submit" className="tool-btn is-main" disabled={loading}>
+            {loading ? 'Sending...' : 'Send'}
+          </button>
+        </form>
+        <p>
+          Use a full https:// address; http:// only works for localhost. The API has to allow calls from other websites (CORS).
+        </p>
+        <Examples label="Samples" examples={Object.entries(SAMPLES)} onPick={load} />
+      </section>
+
+      <section className="tool-group">
+        <ToggleGroup
+          label="Request parts"
+          value={tab}
+          onChange={setTab}
+          options={[
+            ['headers', `Headers (${countNamed(headers)})`],
+            ['params', `Parameters (${countNamed(params)})`],
+            ['body', 'Body'],
+            ['saved', `Saved (${saved.items.length})`],
+          ]}
+        />
+        {tab === 'headers' && <RowEditor noun="Header" rows={headers} onChange={(rows) => change({ headers: rows })} />}
+        {tab === 'params' && <RowEditor noun="Parameter" rows={params} onChange={(rows) => change({ params: rows })} />}
+        {tab === 'body' && <BodyEditor method={method} body={body} onChange={(text) => change({ body: text })} />}
+        {tab === 'saved' && (
+          <SavedList
+            items={saved.items}
+            empty="No saved requests yet."
+            describe={(item) => `${item.method} ${item.url}`}
+            onLoad={load}
+            onDelete={saved.remove}
+          />
+        )}
+      </section>
+
+      <section className="tool-group">
+        <div className="tool-actions">
+          <button type="button" className="tool-btn" onClick={save} disabled={!url.trim()}>
+            Save Request
+          </button>
+        </div>
+        <p>
+          Saved requests stay in this browser as plain text, including headers such as Authorization. Do not save keys or passwords on
+          a shared computer.
+        </p>
+        <ToolMessage {...notice} />
+      </section>
+
+      <section className="tool-group">
+        <h2>Response</h2>
+        <ToolMessage
+          text={response ? `Status ${response.status}, ${response.time} ms, ${response.size} bytes` : 'The response will appear here.'}
+          error={error}
+        />
+        {response && <Response response={response} />}
+      </section>
+
+      <ToolNotes
+        title="API Testing Features"
+        items={[
+          ['Methods', METHODS.join(', ')],
+          ['Headers', 'Add your own, for example for authentication. Browsers do not let a page set some, such as Cookie, Host and Origin'],
+          ['Parameters', 'Added to the address and encoded for you'],
+          ['Response', 'Status, time, size, headers and body. JSON is indented, with its numbers unchanged'],
+          ['Saved requests', 'Keep the requests you use often and load them again'],
+        ]}
+      />
+    </ToolPage>
   );
 };
 

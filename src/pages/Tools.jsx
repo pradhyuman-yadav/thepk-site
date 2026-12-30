@@ -8,7 +8,7 @@ const Tools = () => {
     { id: "tool-3", name: "API Testing Tool", liveLink: "/tools/api-tester" },
     { id: "tool-4", name: "Regex Builder", liveLink: "/tools/regex-builder" },
     { id: "tool-5", name: "JSON Validator", liveLink: "/tools/json-validator" },
-    { id: "tool-6", name: "Base64 Encoder/Decoder", liveLink: "/tools/base64-converter" },
+    { id: "tool-6", name: "Base64 Converter", liveLink: "/tools/base64-converter" },
     { id: "tool-7", name: "Color Palette Generator", liveLink: "/tools/color-palette" },
     { id: "tool-8", name: "Password Generator", liveLink: "/tools/password-generator" },
     { id: "tool-9", name: "2FA Code Generator", liveLink: "/tools/2fa-generator" },
@@ -65,7 +65,7 @@ const Tools = () => {
           {projects.map((project) => (
             <div key={project.id} className="project-row">
               <div className="proj-header">
-                <span className="proj-name">{project.name}</span>
+                <h3 className="proj-name">{project.name}</h3>
                 <span className={statusBadgeClass(project.status)}>{project.status}</span>
                 <span className="badge-cat">{project.category}</span>
                 <span className="proj-period">
