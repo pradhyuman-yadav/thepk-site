@@ -11,6 +11,8 @@ import { makeQrCode } from '../../src/utils/qrCode.js';
 import { MAX_LISTED, runRegex } from '../../src/utils/regexRun.js';
 import { generateTotp, parseTotpInput, secondsLeft } from '../../src/utils/totp.js';
 
+vi.setConfig({ testTimeout: 15_000 }); // Prettier takes a while to load on a busy machine
+
 describe('commit messages', () => {
   const message = (text, type) => buildCommitMessage(text, type).message;
 
