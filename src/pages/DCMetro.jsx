@@ -1,6 +1,8 @@
 import React, { useRef, useEffect } from 'react';
 import { useTheme } from '../contexts/theme';
 
+const METRO_ORIGIN = 'https://dc-metro.thepk.in';
+
 const DCMetro = () => {
   const { isDarkMode } = useTheme();
   const iframeRef = useRef(null);
@@ -9,10 +11,18 @@ const DCMetro = () => {
     const iframe = iframeRef.current;
     if (!iframe) return;
     const theme = isDarkMode ? 'dark' : 'light';
-    const send = () => iframe.contentWindow?.postMessage({ type: 'SET_THEME', theme }, 'https://dc-metro.thepk.in');
+    const send = () => iframe.contentWindow?.postMessage({ type: 'SET_THEME', theme }, METRO_ORIGIN);
+    // The map announces when it can receive the theme; 'load' alone can be too early
+    const onMessage = (event) => {
+      if (event.origin === METRO_ORIGIN && event.data?.type === 'THEME_READY') send();
+    };
+    window.addEventListener('message', onMessage);
     iframe.addEventListener('load', send);
     send();
-    return () => iframe.removeEventListener('load', send);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      iframe.removeEventListener('load', send);
+    };
   }, [isDarkMode]);
 
   return (
