@@ -1,11 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
-import { rawArticles } from '../fixtures/articles.js';
+import { mockServer } from './helpers.js';
 
-vi.mock('../../src/services/squidexClient', async (importOriginal) => ({
-  ...(await importOriginal()),
-  fetchSquidexArticles: vi.fn(async () => rawArticles),
-}));
 
 const { ThemeProvider } = await import('../../src/contexts/ThemeContext');
 const { default: DarkModeToggle } = await import('../../src/components/DarkModeToggle');
@@ -18,6 +14,10 @@ const withDarkSystem = (dark) => {
     window.matchMedia = original;
   };
 };
+
+beforeEach(() => {
+  mockServer();
+});
 
 describe('theme', () => {
   it('follows the system setting until the visitor chooses, then remembers the choice', () => {

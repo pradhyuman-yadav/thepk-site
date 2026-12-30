@@ -1,22 +1,24 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import QRCode from 'qrcode';
 
 const QRGenerator = () => {
   const navigate = useNavigate();
   const [text, setText] = useState('');
   const [qrSize, setQrSize] = useState(200);
   const [qrUrl, setQrUrl] = useState('');
+  const [error, setError] = useState('');
 
-  const generateQR = () => {
-    if (!text.trim()) {
-      alert('Please enter some text to generate QR code');
-      return;
+  // Made in the browser: codes often hold passwords, so the text never leaves the page
+  const generateQR = async () => {
+    if (!text.trim()) return;
+    try {
+      setQrUrl(await QRCode.toDataURL(text, { width: qrSize, margin: 2 }));
+      setError('');
+    } catch {
+      setQrUrl('');
+      setError('This text is too long for a QR code.');
     }
-
-    // Using qr-server.com API for QR code generation
-    const encodedText = encodeURIComponent(text);
-    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${qrSize}x${qrSize}&data=${encodedText}`;
-    setQrUrl(qrCodeUrl);
   };
 
   const downloadQR = () => {
@@ -33,6 +35,7 @@ const QRGenerator = () => {
   const clearAll = () => {
     setText('');
     setQrUrl('');
+    setError('');
     setQrSize(200);
   };
 
@@ -60,7 +63,8 @@ const QRGenerator = () => {
         <div className="tool-description">
           <p>
             Generate QR codes from text, URLs, or other data. Perfect for sharing links, 
-            contact information, WiFi credentials, and more.
+            contact information, WiFi credentials, and more. Codes are made in your browser and
+            nothing you type is sent anywhere.
           </p>
         </div>
 
@@ -137,17 +141,11 @@ const QRGenerator = () => {
                     >
                       Download PNG
                     </button>
-                    <button 
-                      className="copy-button"
-                      onClick={() => navigator.clipboard.writeText(qrUrl)}
-                    >
-                      Copy Image URL
-                    </button>
                   </div>
                 </div>
               ) : (
                 <div className="qr-placeholder">
-                  <p>Your QR code will appear here</p>
+                  <p role={error ? 'alert' : undefined}>{error || 'Your QR code will appear here'}</p>
                 </div>
               )}
             </div>

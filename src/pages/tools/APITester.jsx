@@ -259,6 +259,7 @@ const APITester = () => {
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="Enter API URL (e.g., https://api.example.com/users)"
                 className="url-input"
+                aria-label="Request URL"
               />
               <button
                 className="send-button"
@@ -331,6 +332,7 @@ const APITester = () => {
                           placeholder="Header Name"
                           value={header.key}
                           onChange={(e) => updateHeader(index, 'key', e.target.value)}
+                          aria-label="Header name"
                           className="header-input"
                         />
                         <input
@@ -338,6 +340,7 @@ const APITester = () => {
                           placeholder="Value"
                           value={header.value}
                           onChange={(e) => updateHeader(index, 'value', e.target.value)}
+                          aria-label="Header value"
                           className="header-input"
                         />
                         <button

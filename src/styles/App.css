@@ -8665,3 +8665,48 @@ a.art-tag {
   line-height: 1.1;
   margin: 0 0 1.25rem;
 }
+
+
+/* Narrow screens: a wide table, long word or code must never push the page past the edge */
+.page-container,
+.main-content,
+.route-root,
+.route-root > * {
+  min-width: 0;
+}
+
+/* Vertical nameplate glyphs reach a few pixels past the edge */
+html,
+body {
+  overflow-x: clip;
+}
+
+@media (max-width: 600px) {
+  .tools-grid-simple {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pipeline-skills-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-wrap: anywhere;
+  }
+
+  .tool-card-simple {
+    padding: 1rem 0.5rem;
+  }
+
+  .tool-name-simple {
+    letter-spacing: 0.5px;
+    overflow-wrap: anywhere;
+  }
+}
+
+.service-host,
+.tool-page li,
+.example-button {
+  overflow-wrap: anywhere;
+}
+
+.tool-interface > * {
+  min-width: 0;
+}

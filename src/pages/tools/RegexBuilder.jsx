@@ -208,6 +208,7 @@ const RegexBuilder = () => {
                 onChange={(e) => setPattern(e.target.value)}
                 placeholder="^[a-z]+@[a-z]+\.[a-z]{2,}$"
                 className="pattern-input"
+                aria-label="Regular expression"
               />
               <span className="pattern-suffix">/</span>
               <input
@@ -216,6 +217,7 @@ const RegexBuilder = () => {
                 onChange={(e) => setFlags(e.target.value)}
                 maxLength="5"
                 className="flags-input"
+                aria-label="Flags"
                 placeholder="gim"
                 title="Flags: g, i, m, s, u"
               />

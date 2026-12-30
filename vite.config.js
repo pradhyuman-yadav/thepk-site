@@ -7,7 +7,9 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 3001,
-    allowedHosts: ['thepk.in', 'localhost', '127.0.0.1']
+    allowedHosts: ['thepk.in', 'localhost', '127.0.0.1'],
+    // Content and chat come from the live server during development
+    proxy: { '/api': { target: 'https://thepk.in', changeOrigin: true } }
   },
   test: {
     // Browser-like by default; server tests opt into Node with `// @vitest-environment node`

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { randomFromSets } from '../../utils/secureRandom';
 
 const PasswordGenerator = () => {
   const navigate = useNavigate();
@@ -12,28 +13,21 @@ const PasswordGenerator = () => {
   const [excludeSimilar, setExcludeSimilar] = useState(false);
 
   const generatePassword = () => {
-    let charset = '';
-    
-    if (includeUppercase) charset += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    if (includeLowercase) charset += 'abcdefghijklmnopqrstuvwxyz';
-    if (includeNumbers) charset += '0123456789';
-    if (includeSymbols) charset += '!@#$%^&*()_+-=[]{}|;:,.<>?';
-    
-    if (excludeSimilar) {
-      charset = charset.replace(/[0O1lI]/g, '');
-    }
-    
-    if (charset === '') {
+    const sets = [
+      includeUppercase && 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+      includeLowercase && 'abcdefghijklmnopqrstuvwxyz',
+      includeNumbers && '0123456789',
+      includeSymbols && '!@#$%^&*()_+-=[]{}|;:,.<>?',
+    ]
+      .filter(Boolean)
+      .map((set) => (excludeSimilar ? set.replace(/[0O1lI|]/g, '') : set));
+
+    if (sets.length === 0) {
       alert('Please select at least one character type');
       return;
     }
-    
-    let generatedPassword = '';
-    for (let i = 0; i < length; i++) {
-      generatedPassword += charset.charAt(Math.floor(Math.random() * charset.length));
-    }
-    
-    setPassword(generatedPassword);
+
+    setPassword(randomFromSets(length, sets));
   };
 
   const copyToClipboard = () => {

@@ -8,6 +8,7 @@ if (typeof window !== 'undefined') {
     cleanup();
     localStorage.clear();
     delete window.__INITIAL_ARTICLES__;
+    delete window.__INITIAL_ABOUT__;
   });
 
   window.matchMedia ??= (query) => ({

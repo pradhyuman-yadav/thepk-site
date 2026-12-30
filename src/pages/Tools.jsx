@@ -13,15 +13,14 @@ const Tools = () => {
     { id: "tool-8", name: "Password Generator", liveLink: "/tools/password-generator" },
     { id: "tool-9", name: "2FA Code Generator", liveLink: "/tools/2fa-generator" },
     { id: "tool-10", name: "QR Code Generator", liveLink: "/tools/qr-generator" },
-    { id: "tool-11", name: "Portrait Processor", liveLink: "/tools/portrait-processor" },
   ];
 
   const projects = [
     { id: "project-flightline", name: "Flightline", description: "Endless arcade flyer for Android: six weather zones, hangar upgrades and daily missions. No ads, plays offline.", category: "Game", status: "In Development", technologies: ["Unity", "C#", "Android"], githubLink: "", liveLink: "", pageLink: "/flightline", startDate: "2026" },
-    { id: "project-A", name: "Platform", description: "My platform showcasing projects, skills, and experience.", category: "Web Development", status: "Live", technologies: ["React", "Vite", "Tailwind CSS", "Docker", "Jenkins"], githubLink: "https://thepk.in", liveLink: "https://thepk.in", startDate: "Jan 2025", endDate: "Present" },
-    { id: "project-D", name: "Video Streaming Platform", description: "Full-stack platform for video uploading, processing, and streaming with user management.", category: "Web Development", status: "Completed", technologies: ["Next.js", "AWS", "Docker"], githubLink: "https://github.com/pradhyuman-yadav/shadowveil", liveLink: "", startDate: "Oct 2024" },
+    { id: "project-A", name: "Platform", description: "My platform showcasing projects, skills, and experience.", category: "Web Development", status: "Live", technologies: ["React", "Vite", "Tailwind CSS", "Docker", "Jenkins"], githubLink: "https://github.com/pradhyuman-yadav/thepk-site", liveLink: "https://thepk.in", startDate: "Jan 2025", endDate: "Present" },
+    { id: "project-D", name: "Video Streaming Platform", description: "Full-stack platform for video uploading, processing, and streaming with user management.", category: "Web Development", status: "Completed", technologies: ["Next.js", "AWS", "Docker"], githubLink: "", liveLink: "", startDate: "Oct 2024" },
     { id: "project-B", name: "JobMatch Automator", description: "Automated job application data collection from multiple job boards.", category: "Automation", status: "Completed", technologies: ["Python", "Selenium", "Discord Webhooks"], githubLink: "", liveLink: "", startDate: "Jun 2024", endDate: "Jul 2024" },
-    { id: "project-C", name: "Trading with ML", description: "ML-powered trading platform using real-time data and optimized pipelines.", category: "Machine Learning", status: "Completed", technologies: ["Python", "Backtrader", "Machine Learning Libraries"], githubLink: "https://github.com/pradhyuman-yadav/trading-script", liveLink: "", startDate: "Dec 2024", endDate: "Jan 2025" },
+    { id: "project-C", name: "Trading with ML", description: "ML-powered trading platform using real-time data and optimized pipelines.", category: "Machine Learning", status: "Completed", technologies: ["Python", "Backtrader", "Machine Learning Libraries"], githubLink: "", liveLink: "", startDate: "Dec 2024", endDate: "Jan 2025" },
     { id: "project-E", name: "AI Roommate Assistant", description: "AI assistant to help with roommate tasks.", category: "AI/ML", status: "Completed", technologies: ["Python"], githubLink: "", liveLink: "", startDate: "Sep 2023" },
     { id: "project-G", name: "AI Instagram Model", description: "Project to generate images using AI.", category: "AI/ML", status: "Completed", technologies: ["Python", "Generative AI"], githubLink: "", liveLink: "", startDate: "Jan 2023", endDate: "Feb 2023" },
     { id: "project-J", name: "Custom Music Player", description: "Custom music player integrating Spotify and YT Music APIs.", category: "Web Development", status: "Completed", technologies: ["ReactJS", "ExpressJS", "Spotify API", "YT Music API"], githubLink: "", liveLink: "", startDate: "May 2021", endDate: "Jun 2021" },
@@ -53,9 +52,9 @@ const Tools = () => {
         <h2 className="section-header">Tools</h2>
         <div className="tools-grid-simple">
           {tools.map((tool) => (
-            <a key={tool.id} href={tool.liveLink} className="tool-card-simple">
+            <Link key={tool.id} to={tool.liveLink} className="tool-card-simple">
               <h3 className="tool-name-simple">{tool.name}</h3>
-            </a>
+            </Link>
           ))}
         </div>
       </section>

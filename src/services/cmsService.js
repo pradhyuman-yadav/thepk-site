@@ -1,72 +1,9 @@
-import {
-  SQUIDEX_APP_NAME,
-  SQUIDEX_URL,
-  getSquidexToken,
-  fetchSquidexArticles,
-} from './squidexClient';
-
-
-// ===== About Page Data Functions =====
-
 /**
- * Fetch data from a specific schema
- * @param {String} schemaName - Name of the schema to fetch from
- * @returns {Promise<Array>} Array of items from the schema
+ * Turns raw Squidex items into the About page data. Pure functions, used by the server (server/index.js).
  */
-export const fetchSchemaData = async (schemaName) => {
-  try {
-    const token = await getSquidexToken();
-    const response = await fetch(
-      `${SQUIDEX_URL}/api/content/${SQUIDEX_APP_NAME}/${schemaName}`,
-      {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        }
-      }
-    );
 
-    if (!response.ok) {
-      throw new Error(`Failed to fetch ${schemaName}: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    return data.items || [];
-  } catch (error) {
-    console.error(`Error fetching ${schemaName}:`, error);
-    throw error;
-  }
-};
-
-/**
- * Fetch all About page data from multiple schemas in parallel
- * @returns {Promise<Object>} Object with arrays for about, education, workexperience, projects, skills
- */
-export const fetchAboutPageData = async () => {
-  try {
-    const schemas = ['about', 'education', 'workexperience', 'projects', 'skills'];
-
-    const requests = schemas.map(schema =>
-      fetchSchemaData(schema).catch(error => {
-        console.error(`Error fetching ${schema}:`, error);
-        return []; // Return empty array on error for individual schema
-      })
-    );
-
-    const [about, education, workexperience, projects, skills] = await Promise.all(requests);
-
-    return {
-      about,
-      education,
-      workexperience,
-      projects,
-      skills
-    };
-  } catch (error) {
-    console.error('Error fetching about page data:', error);
-    throw error;
-  }
-};
+import { SQUIDEX_APP_NAME, SQUIDEX_URL } from './squidexClient.js';
+import { normalizeDashes } from '../utils/richTextConverter.js';
 
 /**
  * Format a date string to readable format
@@ -77,7 +14,7 @@ export const formatDate = (dateString) => {
   if (!dateString) return '';
   try {
     const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   } catch (err) {
     console.error('Error formatting date:', err);
     return dateString;
@@ -132,6 +69,7 @@ const normalizeUrl = (url) => {
   if (url.startsWith('http://') || url.startsWith('https://')) {
     return url;
   }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return '#'; // javascript:, data: and the like
 
   // Add https:// protocol if missing
   return `https://${url}`;
@@ -166,7 +104,7 @@ export const transformAboutData = (squidexData) => {
     phone: squidexData.data?.phone?.iv || '',
     email: squidexData.data?.email?.iv || '',
     bio: squidexData.data?.bio?.iv || '',
-    socialLinks: squidexData.data?.SocialLinks?.iv || [],
+    socialLinks: (squidexData.data?.SocialLinks?.iv || []).map((link) => ({ ...link, url: normalizeUrl(link.url) || '#' })),
     profileImage: convertAssetToUrl(squidexData.data?.profileImage?.iv),
     resumeFile: convertAssetToUrl(squidexData.data?.resumeFile?.iv)
   };
@@ -180,7 +118,7 @@ export const transformAboutData = (squidexData) => {
 export const transformEducation = (items) => {
   if (!Array.isArray(items)) return [];
 
-  return items
+  return [...items]
     .sort((a, b) => (a.data?.displayOrder?.iv || 0) - (b.data?.displayOrder?.iv || 0))
     .map(item => {
       // Extract achievements - they are objects with 'achievement' property
@@ -218,7 +156,7 @@ export const transformEducation = (items) => {
 export const transformWorkExperience = (items) => {
   if (!Array.isArray(items)) return [];
 
-  return items
+  return [...items]
     .sort((a, b) => (a.data?.displayOrder?.iv || 0) - (b.data?.displayOrder?.iv || 0))
     .map(item => {
       const endDate = item.data?.isCurrent?.iv ? 'Present' : item.data?.endDate?.iv;
@@ -252,7 +190,7 @@ export const transformWorkExperience = (items) => {
 export const transformProjects = (items) => {
   if (!Array.isArray(items)) return [];
 
-  return items
+  return [...items]
     .sort((a, b) => (a.data?.displayOrder?.iv || 0) - (b.data?.displayOrder?.iv || 0))
     .map(item => {
       const endDate = item.data?.endDate?.iv || item.data?.startDate?.iv;
@@ -309,5 +247,25 @@ export const transformSkills = (items) => {
   return skillsByCategory;
 };
 
-// Export the fetch function for use in other components
-export { fetchSquidexArticles };
+// Apply the house dash style to every string (CMS text can contain em dashes)
+const normalizeDashesDeep = (value) => {
+  if (typeof value === 'string') return normalizeDashes(value);
+  if (Array.isArray(value)) return value.map(normalizeDashesDeep);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalizeDashesDeep(v)]));
+  }
+  return value;
+};
+
+/**
+ * Everything the About page shows.
+ * @param {{about: Array, education: Array, workexperience: Array, projects: Array, skills: Array}} raw - Raw items per schema
+ */
+export const buildAboutData = (raw) =>
+  normalizeDashesDeep({
+    about: transformAboutData(raw.about?.[0]),
+    education: transformEducation(raw.education),
+    experience: transformWorkExperience(raw.workexperience),
+    projects: transformProjects(raw.projects),
+    skills: transformSkills(raw.skills),
+  });

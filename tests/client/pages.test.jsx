@@ -1,14 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { rawArticles } from '../fixtures/articles.js';
+import { failing, mockServer, never } from './helpers.js';
 
-vi.mock('../../src/services/squidexClient', async (importOriginal) => ({
-  ...(await importOriginal()),
-  fetchSquidexArticles: vi.fn(async () => rawArticles),
-}));
 
-const { fetchSquidexArticles } = await import('../../src/services/squidexClient');
 const { resetArticlesCache } = await import('../../src/hooks/useArticles');
 const { ThemeProvider } = await import('../../src/contexts/ThemeContext');
 const { default: Home } = await import('../../src/pages/Home');
@@ -32,8 +28,7 @@ const renderAt = (path, element, routePath = '*') =>
 
 beforeEach(() => {
   resetArticlesCache();
-  fetchSquidexArticles.mockClear();
-  fetchSquidexArticles.mockImplementation(async () => rawArticles);
+  mockServer();
 });
 
 describe('Navigation', () => {
@@ -78,13 +73,14 @@ describe('Home', () => {
 
   it('renders immediately from server-inlined data without waiting for the CMS', () => {
     window.__INITIAL_ARTICLES__ = processArticleList(rawArticles).map((a) => ({ ...a, content: undefined }));
-    fetchSquidexArticles.mockImplementation(() => new Promise(() => {}));
+    const fetchMock = mockServer();
     renderAt('/', <Home />);
     expect(screen.getByRole('link', { name: 'OpenAI launches a new reasoning model' })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('shows an error message when articles cannot load', async () => {
-    fetchSquidexArticles.mockRejectedValue(new Error('down'));
+    mockServer({ routes: { '/api/articles': failing } });
     renderAt('/', <Home />);
     expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
   });
@@ -121,7 +117,7 @@ describe('Articles', () => {
       lastModified: `2026-08-${String((i % 28) + 1).padStart(2, '0')}T06:00:00Z`,
       data: { ...rawArticles[0].data, title: { iv: `Bulk story ${i}` } },
     }));
-    fetchSquidexArticles.mockResolvedValue(many);
+    mockServer({ raw: many });
     const { container } = renderAt('/articles', <Articles />);
     await screen.findByText('45 articles');
     expect(container.querySelectorAll('.article-card')).toHaveLength(20);
@@ -145,23 +141,30 @@ describe('SingleArticle', () => {
     expect(document.querySelector('link[rel="canonical"]').href).toBe('https://thepk.in/article/a-anthropic');
   });
 
-  it('keeps the same body nodes when the full list replaces the inlined one', async () => {
+  it('renders an inlined article at once and keeps its body nodes on re-render', () => {
     window.__INITIAL_ARTICLES__ = processArticleList(rawArticles);
-    let resolve;
-    fetchSquidexArticles.mockImplementation(() => new Promise((r) => (resolve = r)));
-    const { container } = renderAt('/article/a-anthropic', <SingleArticle />, '/article/:id');
+    const fetchMock = mockServer();
+    const element = <SingleArticle />;
+    const { container, rerender } = renderAt('/article/a-anthropic', element, '/article/:id');
     const firstParagraph = container.querySelector('.art-body p');
     expect(firstParagraph).not.toBeNull();
-    resolve(rawArticles);
-    await waitFor(() => expect(fetchSquidexArticles).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock).not.toHaveBeenCalled();
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={['/article/a-anthropic']}>
+          <Routes>
+            <Route path="/article/:id" element={<SingleArticle />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    );
     // Re-setting innerHTML would replace the node (and re-trigger the word wipe and LCP)
     expect(container.querySelector('.art-body p')).toBe(firstParagraph);
   });
 
   it('waits for the body when only the inlined list is available', () => {
     window.__INITIAL_ARTICLES__ = processArticleList(rawArticles).map((a) => ({ ...a, content: undefined }));
-    fetchSquidexArticles.mockImplementation(() => new Promise(() => {}));
+    mockServer({ routes: { '/api/articles/a-anthropic': never } });
     const { container } = renderAt('/article/a-anthropic', <SingleArticle />, '/article/:id');
     expect(container.querySelector('.skeleton')).not.toBeNull();
     expect(screen.queryByText('This article does not exist or was removed.', { exact: false })).toBeNull();
@@ -170,6 +173,12 @@ describe('SingleArticle', () => {
   it('says so when the article does not exist', async () => {
     renderAt('/article/missing', <SingleArticle />, '/article/:id');
     expect(await screen.findByText(/does not exist or was removed/)).toBeInTheDocument();
+  });
+
+  it('does not call a loading problem a missing article', async () => {
+    mockServer({ routes: { '/api/articles/a-openai': failing } });
+    renderAt('/article/a-openai', <SingleArticle />, '/article/:id');
+    expect(await screen.findByText(/could not be loaded right now/)).toBeInTheDocument();
   });
 });
 
@@ -183,10 +192,11 @@ describe('NotFound', () => {
 });
 
 describe('useArticles', () => {
-  it('fetches the CMS once and shares the result between pages', async () => {
+  it('fetches the list once and shares it between pages', async () => {
+    const fetchMock = mockServer();
     renderAt('/', <Home />);
     await screen.findByRole('link', { name: 'Read article' });
     renderAt('/articles', <Articles />);
-    await waitFor(() => expect(fetchSquidexArticles).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   });
 });

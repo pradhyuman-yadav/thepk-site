@@ -168,7 +168,7 @@ describe('infrastructure flow', () => {
     const { INFRA_PATH, INFRA_GROUPS } = await import('../../src/seo/infrastructure.js');
     const body = page('/pipeline').body;
     for (const n of [...INFRA_PATH, ...INFRA_GROUPS.flatMap((g) => g.nodes)]) expect(body).toContain(n.name);
-    expect(body).toContain('<a href="https://api.thepk.in">Backend API</a>');
+    expect(body).not.toMatch(/https:\/\/(api|portainer|proxy)\.thepk\.in/);
     expect(body).toContain('<a href="/llm-chat">SLM / LLM</a>');
     expect(page('/').body).not.toContain('Edge proxy');
   });

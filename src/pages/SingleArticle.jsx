@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useArticles } from '../hooks/useArticles';
+import { useArticle, useArticles } from '../hooks/useArticles';
 import { useSeo } from '../hooks/useSeo';
 import { relatedArticles } from '../utils/categorize';
 import { formatArticleDate } from '../utils/dates';
@@ -27,12 +27,12 @@ const Breadcrumb = ({ section }) => (
 
 const SingleArticle = () => {
   const { id } = useParams();
-  const { articles, loading, error, complete } = useArticles();
-  const article = articles.find((a) => a.id === id);
+  const { articles } = useArticles();
+  const { article, loading, error } = useArticle(id);
   const section = article && (article.categories.find((c) => c.kind === 'topic') || article.categories[0]);
   const related = article ? relatedArticles(article, articles) : [];
   // Stable object: React 19 rewrites innerHTML whenever a new dangerouslySetInnerHTML object arrives,
-  // even with identical HTML, which would re-run the wipe and delay LCP when the full list loads
+  // even with identical HTML, which would re-run the wipe and delay LCP
   const bodyHtml = useMemo(() => ({ __html: article?.content || '' }), [article?.content]);
 
   useSeo(
@@ -41,8 +41,7 @@ const SingleArticle = () => {
       : null
   );
 
-  // Wait for the body when only the inlined list (without bodies) has arrived so far
-  if (loading || (!complete && (!article || !article.content))) {
+  if (loading) {
     return (
       <div className="single-article-page">
         <Breadcrumb />
@@ -70,7 +69,7 @@ const SingleArticle = () => {
       <article className="article-display">
         {article.featuredImage && (
           <figure className="article-featured-image">
-            <img src={article.featuredImage} alt="" />
+            <img src={article.featuredImage} alt="" decoding="async" fetchPriority="high" />
           </figure>
         )}
 

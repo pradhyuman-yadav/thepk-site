@@ -9,16 +9,25 @@ const About = () => {
     return <LoadingSpinner />;
   }
 
+  if (!data) {
+    return (
+      <div className="about-page">
+        <header className="page-header">
+          <h1 className="about-name">Pradhyuman Yadav</h1>
+        </header>
+        <ErrorMessage message={`This page could not be loaded right now. ${error}`} />
+      </div>
+    );
+  }
+
   const { about, education, experience, projects, skills } = data;
 
   return (
     <div className="about-page">
-      {error && <ErrorMessage message={error} />}
-
       <header className="page-header">
         <div className="profile-row">
           {about.profileImage ? (
-            <img src={about.profileImage} alt={about.name} className="profile-img" />
+            <img src={about.profileImage} alt={about.name} className="profile-img" decoding="async" />
           ) : (
             <div className="initials-avatar">PY</div>
           )}

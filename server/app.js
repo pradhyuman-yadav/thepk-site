@@ -3,13 +3,17 @@
  * fixture articles and a temporary dist/ directory. Uses only Node built-ins.
  */
 
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 
-import { processArticleList } from '../src/utils/richTextConverter.js';
 import { SITE_URL } from '../src/seo/siteMeta.js';
-import { renderPage, renderRobots, renderSitemap, renderRss, renderLlmsTxt, initialDataScript } from './render.js';
+import { renderPage, renderUnavailable, renderRobots, renderSitemap, renderRss, renderLlmsTxt, initialDataScript, liteArticle } from './render.js';
+
+const brotli = promisify(zlib.brotliCompress);
+const gzip = promisify(zlib.gzip);
 
 export const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -26,141 +30,203 @@ export const MIME = {
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
 };
+const TEXT = 'text/plain; charset=utf-8';
+const JSON_TYPE = MIME['.json'];
 const COMPRESSIBLE = /^(text\/|application\/(json|xml|rss\+xml)|image\/svg)/;
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Strict-Transport-Security': 'max-age=31536000',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), payment=(), usb=(), geolocation=(self "https://dc-metro.thepk.in")',
+};
+
 /**
- * In-memory article cache. On a CMS failure the last good copy keeps being served and a retry is
- * scheduled 30s later.
- * @param {() => Promise<Array>} fetchRaw - returns raw Squidex items
+ * Only our own scripts run: bundle files, plus the inline ones carrying this response's nonce.
+ * connect-src stays open to https and localhost because the API tester calls whatever the visitor types.
  */
-export const createArticleCache = (fetchRaw, { ttlMs = 5 * 60 * 1000, timeoutMs = 6000, log = console } = {}) => {
-  let cache = { at: 0, list: [] };
-  let inflight = null;
-  return async () => {
-    if (Date.now() - cache.at < ttlMs) return cache.list;
-    inflight ??= Promise.race([
-      fetchRaw(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Squidex timeout')), timeoutMs)),
-    ])
-      .then((raw) => {
-        cache = { at: Date.now(), list: processArticleList(raw) };
-        return cache.list;
-      })
-      .catch((err) => {
-        log.error('Article fetch failed, serving cached copy:', err.message);
-        cache.at = Date.now() - ttlMs + 30_000;
-        return cache.list;
-      })
-      .finally(() => {
-        inflight = null;
-      });
-    return inflight;
-  };
+const contentSecurityPolicy = (nonce) =>
+  [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self'",
+    "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+    'frame-src https://dc-metro.thepk.in',
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+  ].join('; ');
+
+const listFiles = async (dir) => {
+  const entries = await readdir(dir, { withFileTypes: true, recursive: true });
+  return entries.filter((e) => e.isFile()).map((e) => path.join(e.parentPath ?? e.path, e.name));
 };
 
 /**
  * Build the request handler.
- * @param {{ distDir: string, getArticles: () => Promise<Array> }} options
+ * @param {{ distDir: string, getArticles: Function, getAbout?: Function, chat?: Function }} options
+ *   getArticles and getAbout come from createCache (server/cache.js)
  * @returns {Promise<(req, res) => Promise<void>>}
  */
-export const createApp = async ({ distDir, getArticles }) => {
+export const createApp = async ({ distDir, getArticles, getAbout = async () => null, chat }) => {
   const dist = path.resolve(distDir);
 
-  // Preload the headline weights so text does not reflow when the display face arrives (avoids layout shift)
-  const assets = await readdir(path.join(dist, 'assets')).catch(() => []);
-  const fontPreloads = assets
-    .filter((name) => /^playfair-display-latin-(700|900)-normal-.*\.woff2$/.test(name))
-    .map((name) => `<link rel="preload" href="/assets/${name}" as="font" type="font/woff2" crossorigin />`)
-    .join('\n    ');
-  const template = (await readFile(path.join(dist, 'index.html'), 'utf8')).replace(
-    '<!--seo-head-->',
-    `${fontPreloads}\n    <!--seo-head-->`
-  );
+  // dist/ never changes while the server runs, so its files are indexed once and kept in memory.
+  // Serving only what is in the index also means a request path can never reach outside dist/.
+  const files = new Map();
+  for (const file of await listFiles(dist)) {
+    const body = await readFile(file);
+    files.set(`/${path.relative(dist, file).split(path.sep).join('/')}`, {
+      body,
+      type: MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      etag: `"${createHash('sha1').update(body).digest('base64url')}"`,
+      encoded: {},
+    });
+  }
 
-  const send = (req, res, status, body, type, extraHeaders = {}) => {
-    const headers = {
-      'Content-Type': type,
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-      Vary: 'Accept-Encoding',
-      ...extraHeaders,
-    };
+  // Preload the headline weights so text does not reflow when the display face arrives (avoids layout shift)
+  const fontPreloads = [...files.keys()]
+    .filter((name) => /^\/assets\/playfair-display-latin-(700|900)-normal-.*\.woff2$/.test(name))
+    .map((name) => `<link rel="preload" href="${name}" as="font" type="font/woff2" crossorigin />`)
+    .join('\n    ');
+  const template = files.get('/index.html').body.toString('utf8').replace('<!--seo-head-->', () => `${fontPreloads}\n    <!--seo-head-->`);
+
+  const pickEncoding = (req) => {
+    const accepts = String(req.headers['accept-encoding'] || '');
+    if (/\bbr\b/.test(accepts)) return 'br';
+    return /\bgzip\b/.test(accepts) ? 'gzip' : null;
+  };
+  const compress = (encoding, body, quality) =>
+    encoding === 'br'
+      ? brotli(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } })
+      : gzip(body);
+
+  const send = async (req, res, status, body, type, extraHeaders = {}, encoded = null) => {
+    const headers = { 'Content-Type': type, Vary: 'Accept-Encoding', ...SECURITY_HEADERS, ...extraHeaders };
     let payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
-    if (payload.length > 1024 && COMPRESSIBLE.test(type) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
-      payload = zlib.gzipSync(payload);
-      headers['Content-Encoding'] = 'gzip';
+    const encoding = payload.length > 1024 && COMPRESSIBLE.test(type) ? pickEncoding(req) : null;
+    if (encoding) {
+      // Static files are compressed hard once; pages are compressed quickly on every request
+      if (encoded) payload = await (encoded[encoding] ??= compress(encoding, payload, 11));
+      else payload = await compress(encoding, payload, 5);
+      headers['Content-Encoding'] = encoding;
     }
     headers['Content-Length'] = payload.length;
     res.writeHead(status, headers);
     res.end(req.method === 'HEAD' ? undefined : payload);
   };
 
-  // Serve a file from dist/ if it exists. Returns false when there is no such file.
-  const serveStatic = async (req, res, pathname) => {
-    const filePath = path.resolve(dist, `.${pathname}`);
-    if (!filePath.startsWith(dist + path.sep)) return false;
-    try {
-      const info = await stat(filePath);
-      if (!info.isFile()) return false;
-    } catch {
-      return false;
+  const sendJson = (req, res, status, data, cache = 'public, max-age=60, stale-while-revalidate=600') =>
+    send(req, res, status, JSON.stringify(data), JSON_TYPE, { 'Cache-Control': cache });
+
+  const sendFile = (req, res, pathname, file) => {
+    const headers = {
+      'Cache-Control': pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+      ETag: file.etag,
+    };
+    if (req.headers['if-none-match'] === file.etag) {
+      res.writeHead(304, { ...SECURITY_HEADERS, ...headers, Vary: 'Accept-Encoding' });
+      return res.end();
     }
-    const ext = path.extname(filePath).toLowerCase();
-    const cache = pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600';
-    send(req, res, 200, await readFile(filePath), MIME[ext] || 'application/octet-stream', { 'Cache-Control': cache });
-    return true;
+    return send(req, res, 200, file.body, file.type, headers, file.encoded);
+  };
+
+  const sendPage = (req, res, page, initialData = '') => {
+    const nonce = randomBytes(16).toString('base64');
+    const html = template
+      .replace(/<!--seo-head-->[\s\S]*?<!--\/seo-head-->/, () => `${page.head}\n    ${initialData}`)
+      .replace('<!--seo-body-->', () => page.body)
+      // Marks our own inline scripts. Article text cannot contain a script tag: it is escaped in richTextConverter.
+      .replace(/<script(?=>)/g, () => `<script nonce="${nonce}"`);
+    return send(req, res, page.status, html, MIME['.html'], {
+      'Cache-Control': 'no-cache',
+      'Content-Security-Policy': contentSecurityPolicy(nonce),
+      ...(page.status === 503 ? { 'Retry-After': '60' } : {}),
+    });
+  };
+
+  const isReady = (cache) => cache.ready?.() ?? true;
+
+  // Content for the browser app. The CMS itself is only ever called from the server.
+  const handleApi = async (req, res, pathname) => {
+    const unavailable = () => sendJson(req, res, 503, { error: 'Content is not available right now.' }, 'no-store');
+    if (pathname === '/api/about') {
+      const about = await getAbout();
+      return about ? sendJson(req, res, 200, about) : unavailable();
+    }
+    const id = pathname.match(/^\/api\/articles\/([^/]+)$/)?.[1];
+    if (pathname === '/api/articles' || id) {
+      const articles = await getArticles();
+      if (!isReady(getArticles)) return unavailable();
+      if (!id) return sendJson(req, res, 200, articles.map(liteArticle));
+      const article = articles.find((a) => a.id === id);
+      if (article) return sendJson(req, res, 200, article);
+    }
+    return sendJson(req, res, 404, { error: 'Not found.' }, 'no-store');
   };
 
   const feeds = {
-    '/robots.txt': { type: 'text/plain; charset=utf-8', build: () => renderRobots() },
+    '/robots.txt': { type: TEXT, build: () => renderRobots() },
     '/sitemap.xml': { type: 'application/xml; charset=utf-8', build: renderSitemap },
     '/rss.xml': { type: 'application/rss+xml; charset=utf-8', build: renderRss },
-    '/llms.txt': { type: 'text/plain; charset=utf-8', build: renderLlmsTxt },
+    '/llms.txt': { type: TEXT, build: renderLlmsTxt },
   };
 
   const handle = async (req, res) => {
+    if (chat && (await chat(req, res, req.url.split('?')[0]))) return undefined;
+
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      return send(req, res, 405, 'Method Not Allowed', 'text/plain; charset=utf-8', { Allow: 'GET, HEAD' });
+      return send(req, res, 405, 'Method Not Allowed', TEXT, { Allow: 'GET, HEAD' });
     }
 
-    const url = new URL(req.url, SITE_URL);
+    let url;
     let pathname;
     try {
+      // A leading "//" would otherwise be read as another host
+      url = new URL(req.url.replace(/^\/{2,}/, '/'), SITE_URL);
       pathname = decodeURIComponent(url.pathname);
     } catch {
-      return send(req, res, 400, 'Bad Request', 'text/plain; charset=utf-8');
+      return send(req, res, 400, 'Bad Request', TEXT);
     }
 
-    if (pathname === '/healthz') return send(req, res, 200, 'ok', 'text/plain; charset=utf-8', { 'Cache-Control': 'no-store' });
+    if (pathname === '/healthz') return send(req, res, 200, 'ok', TEXT, { 'Cache-Control': 'no-store' });
 
     // One canonical form per page: no trailing slash
-    if (pathname.length > 1 && pathname.endsWith('/')) {
-      res.writeHead(301, { Location: `${pathname.replace(/\/+$/, '')}${url.search}` });
+    if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
+      const target = `/${url.pathname.replace(/^\/+|\/+$/g, '')}${url.search}`;
+      res.writeHead(301, { ...SECURITY_HEADERS, Location: target });
       return res.end();
     }
 
+    if (pathname.startsWith('/api/')) return handleApi(req, res, pathname);
+
     const feed = feeds[pathname];
     if (feed) {
-      const articles = await getArticles();
-      return send(req, res, 200, feed.build(articles), feed.type, { 'Cache-Control': 'public, max-age=900' });
+      return send(req, res, 200, feed.build(await getArticles()), feed.type, { 'Cache-Control': 'public, max-age=900' });
     }
 
     if (path.extname(pathname)) {
-      if (await serveStatic(req, res, pathname)) return undefined;
-      return send(req, res, 404, 'Not Found', 'text/plain; charset=utf-8');
+      const file = pathname === '/index.html' ? null : files.get(pathname);
+      return file ? sendFile(req, res, pathname, file) : send(req, res, 404, 'Not Found', TEXT);
     }
 
     const articles = await getArticles();
-    const page = renderPage({ path: pathname, searchParams: url.searchParams, articles });
-    const html = template
-      .replace(/<!--seo-head-->[\s\S]*?<!--\/seo-head-->/, () => `${page.head}\n    ${initialDataScript(articles, pathname)}`)
-      .replace('<!--seo-body-->', () => page.body);
-    return send(req, res, page.status, html, MIME['.html'], { 'Cache-Control': 'no-cache' });
+    // With no content loaded yet, an article link must not tell search engines the article is gone
+    if (pathname.startsWith('/article/') && !isReady(getArticles)) return sendPage(req, res, renderUnavailable(pathname));
+    const about = pathname === '/about' ? await getAbout() : null;
+    const page = renderPage({ path: pathname, searchParams: url.searchParams, articles, about });
+    return sendPage(req, res, page, isReady(getArticles) ? initialDataScript(articles, pathname, about) : '');
   };
 
   return (req, res) =>
     handle(req, res).catch((err) => {
       console.error(err);
-      if (!res.headersSent) send(req, res, 500, 'Internal Server Error', 'text/plain; charset=utf-8');
+      if (res.headersSent) return res.destroy();
+      return send(req, res, 500, 'Internal Server Error', TEXT).catch(() => res.destroy());
     });
 };

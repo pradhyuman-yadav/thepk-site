@@ -7,5 +7,23 @@ services:
     ports:
       # Published on host port 3012 (the old react-app stack keeps 3001); override with HOST_PORT
       - "${HOST_PORT:-3012}:3001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Secrets are files on the host, mounted read-only below. Never put their values in this repo.
+      SQUIDEX_CLIENT_SECRET_FILE: /run/secrets/squidex_client_secret
+      LLM_API_URL: http://host.docker.internal:3002
+      LLM_API_KEY_FILE: /run/secrets/llm_api_key
+    volumes:
+      - ${SECRETS_DIR:-/home/pradhyuman/secrets/thepk-site}:/run/secrets:ro
+    # The server only reads files, so nothing in the container needs to be writable
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 512m
     restart: unless-stopped
     pull_policy: build

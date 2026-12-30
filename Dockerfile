@@ -1,19 +1,19 @@
 # Build the Vite bundle, then serve it with the small Node server in server/index.js
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-# The server imports shared modules from src/ (CMS client, categorizer, SEO metadata)
+# The server imports shared modules from src/ (content transforms, categorizer, SEO metadata)
 COPY package.json ./
 COPY --from=build /app/dist ./dist
 COPY server ./server
-COPY src/services/squidexClient.js ./src/services/squidexClient.js
+COPY src/services ./src/services
 COPY src/utils ./src/utils
 COPY src/seo ./src/seo
 EXPOSE 3001

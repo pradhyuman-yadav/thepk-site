@@ -1,50 +1,33 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { randomString } from '../../utils/secureRandom';
+import { BASE32_ALPHABET, STEP_SECONDS, decodeBase32, generateTotp, secondsLeft } from '../../utils/totp';
 
 const TwoFAGenerator = () => {
   const navigate = useNavigate();
   const [secret, setSecret] = useState('');
   const [code, setCode] = useState('');
-  const [timeLeft, setTimeLeft] = useState(30);
+  const [timeLeft, setTimeLeft] = useState(secondsLeft);
 
-  // Generate TOTP code
-  const generateTOTP = (secretKey) => {
-    if (!secretKey) return '';
-    
-    // Simple TOTP implementation (in real app, use a proper library)
-    const epoch = Math.round(new Date().getTime() / 1000.0);
-    const time = Math.floor(epoch / 30);
-    
-    // Simple hash-based code generation
-    const hash = time.toString().split('').reduce((a, b) => {
-      a = ((a << 5) - a) + b.charCodeAt(0);
-      return a & a;
-    }, 0);
-    
-    return Math.abs(hash).toString().padStart(6, '0').slice(-6);
-  };
-
-  // Update code every second
+  // Recompute when the secret changes and at every tick; codes are made in the browser
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (secret) {
-        setCode(generateTOTP(secret));
-        setTimeLeft(30 - (Math.floor(Date.now() / 1000) % 30));
-      }
-    }, 1000);
-
-    return () => clearInterval(interval);
+    let active = true;
+    const update = async () => {
+      setTimeLeft(secondsLeft());
+      const next = secret ? await generateTotp(secret) : null;
+      if (active) setCode(next || '');
+    };
+    update();
+    const interval = setInterval(update, 1000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, [secret]);
 
-  const generateSecret = () => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-    let result = '';
-    for (let i = 0; i < 32; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    setSecret(result);
-    setCode(generateTOTP(result));
-  };
+  const invalid = Boolean(secret) && !decodeBase32(secret);
+
+  const generateSecret = () => setSecret(randomString(32, BASE32_ALPHABET));
 
   const copyToClipboard = (text) => {
     navigator.clipboard.writeText(text);
@@ -92,6 +75,9 @@ const TwoFAGenerator = () => {
                 value={secret}
                 onChange={(e) => setSecret(e.target.value.toUpperCase())}
                 placeholder="Enter your secret key..."
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={invalid}
                 style={{ fontFamily: 'Courier New', letterSpacing: '2px' }}
               />
               <button 
@@ -140,10 +126,11 @@ const TwoFAGenerator = () => {
             <div className="code-container">
               <div className="code-display">
                 <span className="code-text">{code || '------'}</span>
+                {invalid && <span role="alert">This is not a valid key. Keys use the letters A to Z and the digits 2 to 7.</span>}
                 <div className="time-indicator">
                   <div 
                     className="time-bar"
-                    style={{ width: `${(timeLeft / 30) * 100}%` }}
+                    style={{ width: `${(timeLeft / STEP_SECONDS) * 100}%` }}
                   ></div>
                   <span className="time-text">{timeLeft}s</span>
                 </div>

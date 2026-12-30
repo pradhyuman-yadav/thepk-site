@@ -7,13 +7,34 @@
 import { SQUIDEX_URL, SQUIDEX_APP_NAME } from '../services/squidexClient.js';
 import { categorizeArticle } from './categorize.js';
 
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+// Only web, mail and same-site addresses. Anything else (javascript:, data:) becomes the fallback.
+const safeUrl = (value, fallback = '#') => {
+  const url = String(value ?? '').trim();
+  return /^(https?:\/\/|mailto:|\/(?!\/)|#)/i.test(url) ? escapeHtml(url) : fallback;
+};
+
 /**
- * Converts a rich text content object to HTML string
+ * Converts a rich text content object to HTML string. Text and attributes are escaped: article text is
+ * written from outside sources, so it must never be able to add markup of its own.
  * @param {Object|String} contentObj - The rich text object or string to convert
  * @returns {String} HTML representation of the content
  */
 export const convertRichTextToHTML = (contentObj) => {
-  if (typeof contentObj === 'string') return contentObj;
+  if (typeof contentObj === 'string') {
+    return contentObj
+      .split(/\n{2,}/)
+      .filter((block) => block.trim())
+      .map((block) => `<p>${escapeHtml(htmlToPlainText(block))}</p>`)
+      .join('');
+  }
   if (!contentObj || typeof contentObj !== 'object') return '';
 
   if (contentObj.iv) {
@@ -42,7 +63,7 @@ export const convertNodeToHTML = (node) => {
     }
 
     case 'text': {
-      let text = node.text || '';
+      let text = escapeHtml(node.text);
       if (node.marks) {
         node.marks.forEach(mark => {
           switch (mark.type) {
@@ -59,7 +80,7 @@ export const convertNodeToHTML = (node) => {
               text = `<code>${text}</code>`;
               break;
             case 'link':
-              text = `<a href="${mark.attrs?.href || '#'}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+              text = `<a href="${safeUrl(mark.attrs?.href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
               break;
             default:
               // Handle other mark types gracefully
@@ -87,14 +108,16 @@ export const convertNodeToHTML = (node) => {
 
     case 'heading': {
       const headingContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
-      const level = node.attrs?.level || 1;
+      // The page title is the only h1
+      const level = Math.min(6, Math.max(2, Number(node.attrs?.level) || 2));
       return `<h${level}>${headingContent}</h${level}>`;
     }
 
     case 'image': {
-      const imageSrc = node.attrs?.src || '';
-      const imageAlt = node.attrs?.alt || '';
-      const imageTitle = node.attrs?.title || '';
+      const imageSrc = safeUrl(node.attrs?.src, '');
+      if (!imageSrc) return '';
+      const imageAlt = escapeHtml(node.attrs?.alt);
+      const imageTitle = escapeHtml(node.attrs?.title);
       const imageAlign = node.attrs?.align || 'center';
 
       let imageStyle = 'max-width: 100%; height: auto; margin: 2rem auto; display: block;';
@@ -105,7 +128,7 @@ export const convertNodeToHTML = (node) => {
         imageStyle = 'max-width: 50%; height: auto; margin: 0 0 1rem 1.5rem; float: right;';
       }
 
-      return `<img src="${imageSrc}" alt="${imageAlt}" title="${imageTitle}" style="${imageStyle}" />`;
+      return `<img src="${imageSrc}" alt="${imageAlt}" title="${imageTitle}" style="${imageStyle}" loading="lazy" decoding="async" />`;
     }
 
     case 'hardBreak':
@@ -113,7 +136,7 @@ export const convertNodeToHTML = (node) => {
 
     case 'codeBlock': {
       const codeContent = node.content ? node.content.map(convertNodeToHTML).join('') : '';
-      const language = node.attrs?.language || '';
+      const language = String(node.attrs?.language || '').replace(/[^\w-]/g, '');
       return `<pre><code class="language-${language}">${codeContent}</code></pre>`;
     }
 
@@ -250,11 +273,11 @@ export const htmlToPlainText = (html) =>
     .replace(/<\/(p|h[1-6]|li|blockquote|pre)>/gi, ' ')
     .replace(/<[^>]*>/g, '')
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&') // last, so "&amp;lt;" stays "&lt;"
     .replace(/\s+/g, ' ')
     .trim();
 

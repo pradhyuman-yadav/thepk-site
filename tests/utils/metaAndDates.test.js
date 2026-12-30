@@ -44,9 +44,9 @@ describe('siteMeta', () => {
     }
   });
 
-  it('has SEO metadata for every route in App.jsx, and every nav link is a route', () => {
-    const app = readFileSync(new URL('../../src/App.jsx', import.meta.url), 'utf8');
-    const paths = [...app.matchAll(/<Route path="([^"]+)"/g)].map((m) => m[1]).filter((p) => p !== '*' && !p.includes(':'));
+  it('has SEO metadata for every route in routes.js, and every nav link is a route', () => {
+    const app = readFileSync(new URL('../../src/routes.js', import.meta.url), 'utf8');
+    const paths = [...app.matchAll(/\{ path: '([^']+)'/g)].map((m) => m[1]).filter((p) => p !== '*' && !p.includes(':'));
     expect(paths.length).toBeGreaterThan(10);
     for (const p of paths) expect(STATIC_ROUTES[p], p).toBeDefined();
     for (const link of NAV_LINKS) expect(paths).toContain(link.path);
@@ -61,18 +61,15 @@ describe('SERVICES', () => {
   it('lists only the unprotected thepk.in web services, over https', async () => {
     const { SERVICES } = await import('../../src/seo/siteMeta.js');
     expect(SERVICES.map((s) => s.url)).toEqual([
-      'https://api.thepk.in',
       'https://dc-metro.thepk.in',
       'https://n8n.thepk.in',
-      'https://portainer.thepk.in',
-      'https://proxy.thepk.in',
       'https://squidex.thepk.in',
     ]);
     for (const s of SERVICES) {
       expect(s.description.length).toBeGreaterThan(10);
       expect(s.description).not.toMatch(/[–—]/);
     }
-    for (const hidden of ['docuseal', 'excalidraw', 'home.', 'lightllm']) {
+    for (const hidden of ['docuseal', 'excalidraw', 'home.', 'lightllm', 'api.', 'portainer', 'proxy']) {
       expect(SERVICES.some((s) => s.url.includes(hidden))).toBe(false);
     }
   });

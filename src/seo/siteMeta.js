@@ -27,13 +27,11 @@ export const NAV_LINKS = [
 ];
 
 // Public (unprotected) self-hosted services, listed on /pipeline, in its server HTML and in llms.txt.
-// Sign-in-protected services (docuseal, excalidraw, home, lightllm) are intentionally not listed.
+// Sign-in-protected services (docuseal, excalidraw, home, lightllm) and
+// internal ones (the LLM backend, Portainer, the AI proxy) are intentionally not listed.
 export const SERVICES = [
-  { name: 'API', url: 'https://api.thepk.in', description: 'Backend REST API for the site, including the self-hosted LLM endpoints behind AI Chat.' },
   { name: 'DC Metro', url: 'https://dc-metro.thepk.in', description: 'Real-time Washington DC Metro transit information.' },
   { name: 'n8n', url: 'https://n8n.thepk.in', description: 'Low-code workflow automation: event-driven triggers and multi-service integrations.' },
-  { name: 'Portainer', url: 'https://portainer.thepk.in', description: 'Docker container management for the home server: monitoring, images, volumes and stack deployments.' },
-  { name: 'Proxy', url: 'https://proxy.thepk.in', description: 'Reverse proxy that routes the thepk.in subdomains and terminates SSL.' },
   { name: 'Squidex', url: 'https://squidex.thepk.in', description: 'Headless CMS that stores the articles and the About page content.' },
 ];
 
@@ -81,8 +79,7 @@ export const STATIC_ROUTES = {
   '/tools/color-palette': { title: 'Color Palette Generator', description: 'Generate complementary, analogous, triadic, and monochromatic palettes and export them as CSS, JSON, or PNG.' },
   '/tools/password-generator': { title: 'Password Generator', description: 'Generate strong random passwords locally in the browser.' },
   '/tools/2fa-generator': { title: '2FA Code Generator', description: 'Generate TOTP two-factor codes from a secret key in the browser.' },
-  '/tools/qr-generator': { title: 'QR Code Generator', description: 'Create QR codes for links, text, contacts, and WiFi credentials.' },
-  '/tools/portrait-processor': { title: 'Portrait Background Processor', description: 'Replace a portrait background with a solid color, gradient, or blur and export JPEG or PNG.' },
+  '/tools/qr-generator': { title: 'QR Code Generator', description: 'Create QR codes for links, text, contacts, and WiFi credentials, entirely in the browser.' },
 };
 
 /**

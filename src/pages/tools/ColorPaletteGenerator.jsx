@@ -329,6 +329,7 @@ const ColorPaletteGenerator = () => {
                   value={baseColor}
                   onChange={(e) => setBaseColor(e.target.value)}
                   placeholder="#3498db"
+                  aria-label="Base color as hex"
                 />
               </div>
             </div>

@@ -14,9 +14,13 @@ import '@fontsource/b612-mono/latin-400.css'
 import '@fontsource/b612-mono/latin-700.css'
 import './styles/App.css'
 import App from './App.jsx'
+import { preloadRoute } from './routes'
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+// The server-rendered text stays on screen until this page's code has arrived
+preloadRoute(window.location.pathname).then(() => {
+  createRoot(document.getElementById('root')).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+})

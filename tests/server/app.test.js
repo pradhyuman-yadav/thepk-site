@@ -4,11 +4,12 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createApp, createArticleCache } from '../../server/app.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../../server/app.js';
 import { processArticleList } from '../../src/utils/richTextConverter.js';
 import { rawArticles } from '../fixtures/articles.js';
 
+const ABOUT = { about: { name: 'P', bio: '<b>bio</b>' }, education: [], experience: [], projects: [], skills: {} };
 let server;
 let base;
 let dist;
@@ -28,6 +29,7 @@ const request = (pathname, { method = 'GET', headers = {} } = {}) =>
       res.on('end', () => {
         let body = Buffer.concat(chunks);
         if (res.headers['content-encoding'] === 'gzip') body = zlib.gunzipSync(body);
+        if (res.headers['content-encoding'] === 'br') body = zlib.brotliDecompressSync(body);
         resolve({ status: res.statusCode, headers: res.headers, body: body.toString('utf8') });
       });
     });
@@ -43,7 +45,7 @@ beforeAll(async () => {
   await writeFile(path.join(dist, 'assets', 'playfair-display-latin-900-normal-abc.woff2'), 'font');
   await writeFile(path.join(dist, 'favicon.svg'), '<svg/>');
   const articles = processArticleList(rawArticles);
-  const handler = await createApp({ distDir: dist, getArticles: async () => articles });
+  const handler = await createApp({ distDir: dist, getArticles: async () => articles, getAbout: async () => ABOUT });
   server = http.createServer(handler);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -124,20 +126,69 @@ describe('production server', () => {
   });
 });
 
-describe('createArticleCache', () => {
-  it('caches results and keeps the last good copy when the CMS fails', async () => {
-    const fetchRaw = vi.fn().mockResolvedValueOnce(rawArticles).mockRejectedValue(new Error('down'));
-    const log = { error: vi.fn() };
-    const get = createArticleCache(fetchRaw, { ttlMs: 0, log });
-    const first = await get();
-    expect(first).toHaveLength(rawArticles.length);
-    const second = await get();
-    expect(second).toBe(first);
-    expect(log.error).toHaveBeenCalled();
+describe('security and content', () => {
+  it('lets only our own scripts run', async () => {
+    const first = await request('/');
+    const csp = first.headers['content-security-policy'];
+    const nonce = csp.match(/'nonce-([^']+)'/)[1];
+    expect(csp).toContain("object-src 'none'");
+    expect(csp.match(/script-src[^;]*/)[0]).not.toContain('unsafe-inline');
+    expect(first.body).toContain(`<script nonce="${nonce}">window.__INITIAL_ARTICLES__=`);
+    expect(first.body).not.toMatch(/<script>/);
+    expect((await request('/')).headers['content-security-policy']).not.toContain(nonce);
+    expect(first.headers['strict-transport-security']).toBeDefined();
   });
 
-  it('times out a hanging CMS and serves the cached list', async () => {
-    const get = createArticleCache(() => new Promise(() => {}), { ttlMs: 0, timeoutMs: 20, log: { error() {} } });
-    await expect(get()).resolves.toEqual([]);
+  it('serves articles without bodies in the list, and one full article', async () => {
+    const list = JSON.parse((await request('/api/articles')).body);
+    expect(list).toHaveLength(rawArticles.length);
+    expect(list.some((a) => a.content)).toBe(false);
+    const one = await request('/api/articles/a-openai');
+    expect(JSON.parse(one.body).content).toContain('OpenAI released');
+    expect((await request('/api/articles/nope')).status).toBe(404);
+    expect((await request('/api/anything')).status).toBe(404);
+  });
+
+  it('serves the About data, inlined and escaped on its page', async () => {
+    expect(JSON.parse((await request('/api/about')).body)).toEqual(ABOUT);
+    const page = await request('/about');
+    expect(page.body).toContain('window.__INITIAL_ABOUT__=');
+    expect(page.body).toContain('&lt;b&gt;bio&lt;/b&gt;');
+    expect(page.body).not.toContain('__INITIAL_ARTICLES__');
+  });
+
+  it('does not send the article list to pages that do not show it', async () => {
+    expect((await request('/tools')).body).not.toContain('__INITIAL_ARTICLES__');
+  });
+
+  it('prefers brotli and answers a repeat request with 304', async () => {
+    const res = await request('/assets/app.js', { headers: { 'accept-encoding': 'gzip, br' } });
+    expect(res.headers['content-encoding']).toBe('br');
+    expect(res.body).toContain('console.log');
+    const again = await request('/assets/app.js', { headers: { 'if-none-match': res.headers.etag } });
+    expect(again.status).toBe(304);
+    expect(again.body).toBe('');
+  });
+
+  it('never redirects to another site', async () => {
+    for (const p of ['//evil.test/', '///evil.test/x/', '/%5Cevil.test/']) {
+      const res = await request(p);
+      if (res.status === 301) expect(res.headers.location, p).toMatch(/^\/(?![/\\])/);
+    }
+  });
+
+  it('reports a temporary error, not a missing page, before the CMS has answered', async () => {
+    const getArticles = Object.assign(async () => [], { ready: () => false });
+    const down = http.createServer(await createApp({ distDir: dist, getArticles }));
+    await new Promise((r) => down.listen(0, '127.0.0.1', r));
+    const at = (p) => fetch(`http://127.0.0.1:${down.address().port}${p}`);
+    const page = await at('/article/a-openai');
+    expect(page.status).toBe(503);
+    expect(page.headers.get('retry-after')).toBe('60');
+    expect((await at('/api/articles')).status).toBe(503);
+    expect((await at('/api/about')).status).toBe(503);
+    expect((await at('/')).status).toBe(200);
+    down.closeAllConnections();
+    await new Promise((r) => down.close(r));
   });
 });

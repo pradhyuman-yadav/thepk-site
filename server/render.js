@@ -39,20 +39,20 @@ const xmlEsc = (value) => esc(value).replace(/&#39;/g, '&apos;');
 const safeJson = (data) => JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const jsonLd = (data) => `<script type="application/ld+json">${safeJson(data)}</script>`;
 
-const LITE_FIELDS = ['id', 'title', 'excerpt', 'summary', 'author', 'publishDate', 'lastModified', 'created', 'readingTime', 'wordCount', 'categories', 'featuredImage', 'tags'];
+const LITE_FIELDS = ['id', 'title', 'summary', 'author', 'publishDate', 'readingTime', 'categories'];
+
+/** What lists need: an article without its body. The full one comes from /api/articles/:id. */
+export const liteArticle = (article) => Object.fromEntries(LITE_FIELDS.map((k) => [k, article[k]]));
 
 /**
- * Inline article data so the app renders the first page without waiting for a CMS round trip.
- * Every article ships without its body except the one being viewed; useArticles fills the rest in the background.
+ * Inline page data so the app renders the first page without waiting for a request. Lists ship without
+ * bodies; the article being viewed ships whole. Pages that show no articles get none.
  */
-export const initialDataScript = (articles, path) => {
+export const initialDataScript = (articles, path, about = null) => {
+  if (path === '/about') return about ? `<script>window.__INITIAL_ABOUT__=${safeJson(about)};</script>` : '';
   const viewing = path.match(/^\/article\/([^/]+)$/)?.[1];
-  const lite = articles.map((a) => {
-    const item = Object.fromEntries(LITE_FIELDS.map((k) => [k, a[k]]));
-    if (a.id === viewing) item.content = a.content;
-    return item;
-  });
-  return `<script>window.__INITIAL_ARTICLES__=${safeJson(lite)};</script>`;
+  if (path !== '/' && path !== '/articles' && !viewing) return '';
+  return `<script>window.__INITIAL_ARTICLES__=${safeJson(articles.map((a) => (a.id === viewing ? a : liteArticle(a))))};</script>`;
 };
 
 const articlePath = (a) => `/article/${a.id}`;
@@ -139,11 +139,26 @@ const topicLinks = (articles) =>
     .map((c) => `<li><a href="${topicPath(c.slug)}">${esc(c.label)}</a> (${c.count})</li>`)
     .join('');
 
+// The About page as plain HTML, from the same CMS data the app shows
+const aboutText = (data) => {
+  if (!data) return '';
+  const { about, education, experience, projects, skills } = data;
+  const lines = (items) => (items?.length ? `<ul>${items.filter(Boolean).map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '');
+  const section = (heading, items) => (items.length ? `<section><h2>${heading}</h2>${items.join('')}</section>` : '');
+  return [
+    about.bio ? `<section><h2>About</h2><p>${esc(about.bio)}</p></section>` : '',
+    section('Education', education.map((e) => `<h3>${esc([e.degree, e.fieldOfStudy].filter(Boolean).join(' in '))}</h3><p>${esc([e.institution, e.location].filter(Boolean).join(', '))}</p>`)),
+    section('Work Experience', experience.map((j) => `<h3>${esc(j.role)}, ${esc(j.company)}</h3><p>${esc(j.period)}</p>${j.description ? `<p>${esc(j.description)}</p>` : ''}${lines(j.achievements)}`)),
+    section('Projects', projects.map((p) => `<h3>${esc(p.title)}</h3><p>${esc(p.shortDescription || p.fullDescription)}</p>`)),
+    section('Technical Skills', Object.entries(skills).map(([name, list]) => `<h3>${esc(name)}</h3><p>${esc(list.map((s) => s.name).join(', '))}</p>`)),
+  ].join('');
+};
+
 /**
  * Render head and body markup for a request path.
  * @returns {{status: Number, head: String, body: String}}
  */
-export const renderPage = ({ path, searchParams, articles }) => {
+export const renderPage = ({ path, searchParams, articles, about = null }) => {
   // Article detail
   const articleMatch = path.match(/^\/article\/([^/]+)$/);
   if (articleMatch) {
@@ -364,7 +379,7 @@ export const renderPage = ({ path, searchParams, articles }) => {
   return {
     status: 200,
     head: headTags({ title: route.title, description: route.description, path, graph }),
-    body: shell(`<h1>${esc(route.title)}</h1><p>${esc(route.description)}</p>${toolLinks}${infraFlow}${serviceLinks}${privacyText}`),
+    body: shell(`<h1>${esc(route.title)}</h1><p>${esc(route.description)}</p>${toolLinks}${infraFlow}${serviceLinks}${privacyText}${path === '/about' ? aboutText(about) : ''}`),
   };
 };
 
@@ -372,6 +387,13 @@ export const renderNotFound = (path) => ({
   status: 404,
   head: headTags({ title: 'Page not found', description: 'This page does not exist.', path, robots: 'noindex,follow' }),
   body: shell(`<h1>Page not found</h1><p><a href="/articles">Browse all articles</a></p>`),
+});
+
+/** Shown for article links while the CMS has never answered: a temporary error, not a missing page. */
+export const renderUnavailable = (path) => ({
+  status: 503,
+  head: headTags({ title: 'Temporarily unavailable', description: 'This page will be back shortly.', path, robots: 'noindex,follow' }),
+  body: shell(`<h1>Temporarily unavailable</h1><p>Articles could not be loaded right now. Please try again in a minute.</p>`),
 });
 
 export const renderRobots = () => `# ${SITE_URL}

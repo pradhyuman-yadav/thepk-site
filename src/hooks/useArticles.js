@@ -1,27 +1,27 @@
 import { useState, useEffect } from 'react';
-import { fetchSquidexArticles } from '../services/squidexClient';
-import { processArticleList } from '../utils/richTextConverter';
+import { fetchJson } from '../utils/api';
 
-// The production server inlines a compact article list (bodies omitted except the article being
-// viewed) as window.__INITIAL_ARTICLES__, so the first page renders without a CMS round trip.
-// The full list is then fetched once in the background and shared by every page.
-let cached = null;
-let full = false;
+// The production server inlines the article list (bodies omitted except the article being viewed) as
+// window.__INITIAL_ARTICLES__ on pages that show articles, so they render without a request. Other
+// pages load the same list from /api/articles, once, and every page shares it.
+let list = null;
 let inflight = null;
 let initialised = false;
+const bodies = new Map(); // id -> full article
 
 const ensureInitial = () => {
   if (initialised) return;
   initialised = true;
-  if (typeof window !== 'undefined' && Array.isArray(window.__INITIAL_ARTICLES__)) cached = window.__INITIAL_ARTICLES__;
+  if (typeof window === 'undefined' || !Array.isArray(window.__INITIAL_ARTICLES__)) return;
+  list = window.__INITIAL_ARTICLES__;
+  for (const article of list) if (article.content) bodies.set(article.id, article);
 };
 
-const loadFullArticles = () => {
-  inflight ??= fetchSquidexArticles()
-    .then((raw) => {
-      cached = processArticleList(raw);
-      full = true;
-      return cached;
+const loadList = () => {
+  inflight ??= fetchJson('/api/articles')
+    .then((articles) => {
+      list = articles;
+      return list;
     })
     .finally(() => {
       inflight = null;
@@ -31,42 +31,60 @@ const loadFullArticles = () => {
 
 /** Test helper: forget cached articles so each test starts from a clean state. */
 export const resetArticlesCache = () => {
-  cached = null;
-  full = false;
+  list = null;
   inflight = null;
   initialised = false;
+  bodies.clear();
 };
 
 /**
- * Processed, categorized articles, newest first.
- * `complete` is false while only the inlined list (without most bodies) is available.
- * @returns {{articles: Array, loading: Boolean, error: String|null, complete: Boolean}}
+ * Categorized articles without bodies, newest first.
+ * @returns {{articles: Array, loading: Boolean, error: String|null}}
  */
 export const useArticles = () => {
   const [state, setState] = useState(() => {
     ensureInitial();
-    return { articles: cached || [], loading: !cached, error: null, complete: full };
+    return { articles: list || [], loading: !list, error: null };
   });
 
   useEffect(() => {
-    if (full) {
-      if (!state.complete) setState({ articles: cached, loading: false, error: null, complete: true });
-      return undefined;
-    }
+    if (!state.loading) return undefined;
     let active = true;
-    loadFullArticles()
-      .then((articles) => active && setState({ articles, loading: false, error: null, complete: true }))
-      .catch((err) => {
-        if (!active) return;
-        // Keep showing the inlined list if the CMS is unreachable
-        setState((prev) => ({ ...prev, loading: false, error: prev.articles.length ? null : err.message, complete: true }));
-      });
+    loadList()
+      .then((articles) => active && setState({ articles, loading: false, error: null }))
+      .catch((err) => active && setState({ articles: [], loading: false, error: err.message }));
     return () => {
       active = false;
     };
-    // Runs once per mount; later mounts read the shared cache
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [state.loading]);
 
   return state;
+};
+
+/**
+ * One full article.
+ * @returns {{article: Object|null, loading: Boolean, missing: Boolean, error: String|null}}
+ */
+export const useArticle = (id) => {
+  ensureInitial();
+  const [result, setResult] = useState({ id: null });
+  const cached = bodies.get(id);
+
+  useEffect(() => {
+    if (bodies.has(id)) return undefined;
+    let active = true;
+    fetchJson(`/api/articles/${encodeURIComponent(id)}`)
+      .then((article) => {
+        bodies.set(id, article);
+        if (active) setResult({ id });
+      })
+      .catch((err) => active && setResult({ id, missing: err.status === 404, error: err.status === 404 ? null : err.message }));
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  if (cached) return { article: cached, loading: false, missing: false, error: null };
+  const done = result.id === id;
+  return { article: null, loading: !done, missing: Boolean(done && result.missing), error: (done && result.error) || null };
 };

@@ -1,13 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { rawArticles } from '../fixtures/articles.js';
+import { mockServer } from './helpers.js';
 
-vi.mock('../../src/services/squidexClient', async (importOriginal) => ({
-  ...(await importOriginal()),
-  fetchSquidexArticles: vi.fn(async () => rawArticles),
-}));
 
 const { default: Flightline } = await import('../../src/pages/Flightline');
 const { default: Tools } = await import('../../src/pages/Tools');
@@ -18,6 +15,10 @@ const { buildVocabulary } = await import('../../src/utils/backdropDom');
 const { processArticleList } = await import('../../src/utils/richTextConverter');
 
 const renderPage = (el) => render(<MemoryRouter>{el}</MemoryRouter>);
+
+beforeEach(() => {
+  mockServer();
+});
 
 describe('Flightline page', () => {
   it('shows the logo, tagline, facts, zones, hangar and progression', () => {
