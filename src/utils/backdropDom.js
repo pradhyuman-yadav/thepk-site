@@ -3,13 +3,9 @@
  * real content that the fill must keep clear. The packing itself lives in textFill.js.
  */
 import { countCategories } from './categorize';
+import { DEFAULT_FACES, withFonts } from './backdropType';
 
-// Default faces; pages with a skin override them through CSS variables (see readFaces)
-export const DEFAULT_FACES = {
-  display: "'Playfair Display', 'Times New Roman', serif",
-  serif: "'Times New Roman', Georgia, serif",
-  mono: "'Courier New', monospace",
-};
+export { DEFAULT_FACES };
 
 /** Current type faces from the CSS variables on <html>, so skinned pages use their own fonts. */
 export const readFaces = () => {
@@ -28,31 +24,6 @@ export const BOX_PAD = 2; // clearance around controls, rules and filled boxes
 const SOLID = 'img, svg, canvas, video, iframe, input, textarea, select, button, hr, progress, meter, [data-backdrop-block]';
 const SKIP = '.backdrop-layer, [data-wipe-clone], script, style';
 
-let measureCtx = null;
-const REF = 100;
-const refCache = new Map();
-
-/**
- * Text metrics for a CSS font string. Glyph metrics scale linearly with size, so each word and
- * face is measured once at 100px and scaled.
- */
-export const measureText = (text, font) => {
-  const sizeMatch = font.match(/(\d+(?:\.\d+)?)px/);
-  const size = sizeMatch ? Number(sizeMatch[1]) : REF;
-  const refFont = font.replace(/(\d+(?:\.\d+)?)px/, `${REF}px`);
-  const key = `${refFont}|${text}`;
-  if (!refCache.has(key)) {
-    measureCtx ??= document.createElement('canvas').getContext('2d');
-    if (!measureCtx) return { w: 0, ascent: 0, descent: 0 };
-    measureCtx.font = refFont;
-    const m = measureCtx.measureText(text);
-    refCache.set(key, { w: m.width, ascent: m.actualBoundingBoxAscent, descent: m.actualBoundingBoxDescent });
-  }
-  const r = refCache.get(key);
-  const k = size / REF;
-  return { w: r.w * k, ascent: r.ascent * k, descent: r.descent * k };
-};
-
 /**
  * Vocabulary from the current edition: title words, topic names and the masthead.
  * `faces` is read each time a font string is built, so updating it in place re-skins later fills.
@@ -67,16 +38,42 @@ export const buildVocabulary = (articles, faces = DEFAULT_FACES) => {
     })
   );
   // Each word keeps one face: display serif for most, italic body serif and mono for texture
-  return [...words].map((text, i) => {
-    const face = i % 7 === 0 ? 'mono' : i % 3 === 0 ? 'serif' : 'display';
-    const font = (size) =>
-      face === 'mono'
-        ? `700 ${size}px ${faces.mono}`
-        : face === 'serif'
-          ? `italic 400 ${size}px ${faces.serif}`
-          : `${size >= 20 ? 900 : 700} ${size}px ${faces.display}`;
-    return { text, font };
-  });
+  return withFonts(
+    [...words].map((text, i) => ({ text, face: i % 7 === 0 ? 'mono' : i % 3 === 0 ? 'serif' : 'display' })),
+    faces
+  );
+};
+
+/**
+ * The web font files behind the current faces, for the worker: it has its own font list and cannot see
+ * the page's. System fonts have no file and need nothing.
+ * @param {{display:string, serif:string, mono:string}} faces
+ * @returns {Array<{family:string, weight:string, style:string, url:string}>}
+ */
+export const fontFiles = (faces) => {
+  const wanted = new Set(Object.values(faces).map((f) => f.split(',')[0].replace(/['"]/g, '').trim()));
+  const files = [];
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue; // another origin's stylesheet
+    }
+    for (const rule of rules || []) {
+      if (rule.constructor.name !== 'CSSFontFaceRule') continue;
+      const family = rule.style.getPropertyValue('font-family').replace(/['"]/g, '').trim();
+      const src = rule.style.getPropertyValue('src').match(/url\(["']?([^"')]+)["']?\)/)?.[1];
+      if (!src || !wanted.has(family)) continue;
+      files.push({
+        family,
+        weight: rule.style.getPropertyValue('font-weight') || '400',
+        style: rule.style.getPropertyValue('font-style') || 'normal',
+        url: new URL(src, sheet.href || document.baseURI).href,
+      });
+    }
+  }
+  return files;
 };
 
 // Hidden content (closed <details>, display:none, content-visibility) still reports boxes in some

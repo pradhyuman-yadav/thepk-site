@@ -8139,14 +8139,18 @@ a.art-tag {
   column-rule: none;
 }
 
-/* Filler fades in once a tile is drawn and disappears at once when the page changes */
+/* A section is hidden while it still shows the old page; its words then appear one by one */
 .backdrop-tile {
-  opacity: 0;
+  visibility: hidden;
 }
 
 .backdrop-tile.is-drawn {
-  opacity: 1;
-  transition: opacity 0.35s ease-out;
+  visibility: visible;
+}
+
+.backdrop-tile canvas {
+  display: block;
+  width: 100%;
 }
 
 /* Pipeline: live public services */
