@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { useArticles } from '../hooks/useArticles';
-import { useTheme } from '../contexts/theme';
 import { buildVocabulary, collectBlocked, fontFiles, readFaces } from '../utils/backdropDom';
 import { createPainter } from '../utils/backdropPainter';
 import { prefersReducedMotion } from '../utils/wordWipe';
@@ -16,6 +15,7 @@ import { prefersReducedMotion } from '../utils/wordWipe';
  * Speed rules:
  * - Lazy: a section is filled when it comes near the screen, then kept. It scrolls with the page, so
  *   scrolling never draws it again.
+ * - A theme switch only recolours the finished pictures.
  * - A content or size change refills only the sections whose own layout changed (see `signature`).
  *
  * Decorative only: aria-hidden, no pointer events, washed out with CSS opacity. Reduced motion:
@@ -55,7 +55,6 @@ const startPainter = (onMessage) => {
 const NewspaperBackdrop = () => {
   const layerRef = useRef(null);
   const { articles } = useArticles();
-  const { isDarkMode } = useTheme();
 
   useEffect(() => {
     const layer = layerRef.current;
@@ -65,7 +64,7 @@ const NewspaperBackdrop = () => {
     const sections = []; // { el, id, dirty, job, signature }
     let blocked = null;
     let version = 0;
-    let edition = newSeed(); // changes per page and theme: a new composition each time
+    let edition = newSeed(); // changes per page: a new composition each time
     let handle = null;
     let debounce = null;
     let jobs = 0;
@@ -75,18 +74,29 @@ const NewspaperBackdrop = () => {
       if (section && message.type === 'started' && message.job === section.job) section.el.classList.add('is-drawn');
     });
 
-    // Fonts and colour follow the page skin. --backdrop-ink lets a skin colour the background type
-    // (Flightline uses its sky blue)
-    let sentStyle = '';
-    const sendStyle = () => {
+    // --backdrop-ink lets a skin colour the background type (Flightline uses its sky blue)
+    let sentInk = '';
+    const sendInk = () => {
       const cs = getComputedStyle(document.documentElement);
-      const ink = cs.getPropertyValue('--backdrop-ink').trim() || cs.getPropertyValue('--ink').trim() || '#1A1A1A';
+      const color = cs.getPropertyValue('--backdrop-ink').trim() || cs.getPropertyValue('--ink').trim() || '#1A1A1A';
+      if (color === sentInk) return;
+      sentInk = color;
+      painter.send({ type: 'ink', color });
+    };
+    // The theme and the skin are attributes on <html>
+    const themeWatch = new MutationObserver(sendInk);
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-dark', 'data-skin'] });
+
+    // Fonts follow the page skin too
+    let sentFaces = '';
+    const sendStyle = () => {
+      sendInk();
       const faces = readFaces();
-      const key = JSON.stringify([ink, faces]);
-      if (key === sentStyle) return;
-      sentStyle = key;
+      const key = JSON.stringify(faces);
+      if (key === sentFaces) return;
+      sentFaces = key;
       const words = buildVocabulary(articles, faces).map(({ text, face }) => ({ text, face }));
-      painter.send({ type: 'style', words, faces, ink, fonts: fontFiles(faces), reduced: prefersReducedMotion() });
+      painter.send({ type: 'style', words, faces, fonts: fontFiles(faces), reduced: prefersReducedMotion() });
     };
 
     const topOf = (section) => layer.getBoundingClientRect().top + section.id * SECTION;
@@ -109,7 +119,7 @@ const NewspaperBackdrop = () => {
           .filter((r) => r.bottom > top && r.top < top + height)
           .map((r) => ({ left: r.left, right: r.right, top: r.top - top, bottom: r.bottom - top }));
         // Nothing moved here: the picture already on the page is still right
-        const signature = JSON.stringify([edition, width, height, sentStyle, local.map((r) => [r.left, r.top, r.right, r.bottom].map(Math.round))]);
+        const signature = JSON.stringify([edition, width, height, sentFaces, local.map((r) => [r.left, r.top, r.right, r.bottom].map(Math.round))]);
         if (signature === section.signature) continue;
         const instant = section.signature !== null; // a small in-place change, not a new page
         section.signature = signature;
@@ -263,11 +273,12 @@ const NewspaperBackdrop = () => {
       window.removeEventListener('scroll', onScroll);
       observer.disconnect();
       mutations.disconnect();
+      themeWatch.disconnect();
       resize.disconnect();
       painter.stop();
       sections.forEach((s) => s.el.remove());
     };
-  }, [articles, isDarkMode]);
+  }, [articles]);
 
   return <div ref={layerRef} className="backdrop-layer" aria-hidden="true" />;
 };

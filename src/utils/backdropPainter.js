@@ -42,7 +42,8 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
   const sections = new Map(); // id -> { strips, stripHeight, ratio, width, placed, visible, job }
   let queue = [];
   let working = false;
-  let style = null; // { words, ink }
+  let style = null; // { words }
+  let ink = '#000';
   let styleReady = Promise.resolve();
   let still = false;
   let stopped = false;
@@ -51,7 +52,7 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
   const paint = (section, words) => {
     for (const p of words) {
       const [first, last] = stripsFor(p, section.stripHeight, section.strips.length);
-      for (let i = first; i <= last; i += 1) section.contexts[i] && drawFill(section.contexts[i], [p], style.ink, -i * section.stripHeight);
+      for (let i = first; i <= last; i += 1) section.contexts[i] && drawFill(section.contexts[i], [p], ink, -i * section.stripHeight);
     }
   };
 
@@ -156,17 +157,35 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
   };
 
   const handlers = {
-    /** Words, faces, colour and motion preference */
-    style({ words, faces, ink, fonts, reduced }) {
+    /** Words, faces and motion preference */
+    style({ words, faces, fonts, reduced }) {
       still = reduced;
       styleReady = styleReady
         .then(() => loadFonts(fonts))
         .catch(() => {})
         .then(() => {
-          style = { words: withFonts(words, faces), ink };
+          style = { words: withFonts(words, faces) };
         });
       clearInterval(swapTimer);
       if (!reduced) swapTimer = setInterval(swapOne, SWAP_EVERY_MS);
+    },
+    /**
+     * Ink colour. A theme switch tints the finished pictures in place, one fill per strip: the words,
+     * their places and any fill in progress stay as they are.
+     */
+    ink({ color }) {
+      ink = color;
+      for (const { contexts } of sections.values()) {
+        for (const ctx of contexts) {
+          if (!ctx) continue;
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = 'source-in'; // only where there is already type
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+          ctx.restore();
+        }
+      }
     },
     /** A section's canvases, once */
     add({ id, strips, stripHeight }) {

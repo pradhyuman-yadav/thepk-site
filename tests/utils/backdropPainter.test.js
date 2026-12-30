@@ -9,6 +9,8 @@ const words = ['Daily', 'News', 'OpenAI', 'chips'].map((text) => ({ text, face: 
 const makeCanvas = () => {
   const log = [];
   const ctx = {
+    canvas: { width: 300, height: 100 },
+    fillRect() { log.push(`TINT ${this.globalCompositeOperation} ${this.fillStyle}`); },
     setTransform() {}, save() {}, restore() {}, translate() {}, rotate() {},
     fillText: (t) => log.push(t),
     clearRect: () => log.push('ERASE'),
@@ -26,7 +28,7 @@ const setup = async (style = {}) => {
   frames = []; posts = []; clock = 0;
   const send = createPainter({ frame: (f) => frames.push(f), post: (m) => posts.push(m), sliceMs: 1000 });
   const strips = [makeCanvas(), makeCanvas()];
-  send({ type: 'style', words, faces, ink: '#000', fonts: [], reduced: false, ...style });
+  send({ type: 'style', words, faces, fonts: [], reduced: false, ...style });
   send({ type: 'add', id: 0, strips, stripHeight: 100 });
   const fill = (extra) => send({ type: 'fill', id: 0, job: 1, width: 300, height: 200, blocked: [], seed: 5, ratio: 1, from: 0, ...extra });
   const drawn = () => strips.flatMap((s) => s.log).filter((w) => w !== 'ERASE').length;
@@ -84,6 +86,19 @@ describe('createPainter', () => {
     for (let i = 0; i < 30; i += 1) await step(16);
     expect(strips.map((s) => s.log.length)).toEqual(before);
     expect(frames).toHaveLength(0);
+    send({ type: 'stop' });
+  });
+
+  it('recolours a finished picture on a theme switch without drawing any word again', async () => {
+    const { fill, strips, drawn, send } = await setup({ reduced: true });
+    fill();
+    await flush();
+    const words = drawn();
+    send({ type: 'ink', color: '#eee' });
+    await flush();
+    for (const s of strips) expect(s.log.at(-1)).toBe('TINT source-in #eee');
+    expect(drawn()).toBe(words + strips.length); // the one tint per strip and nothing else
+    expect(posts.filter((p) => p.type === 'started')).toHaveLength(1);
     send({ type: 'stop' });
   });
 
