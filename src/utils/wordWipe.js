@@ -88,6 +88,8 @@ const neutralizeMedia = (clone) => {
   clone.removeAttribute('id');
 };
 
+const running = new WeakMap(); // element -> finish its current wipe now
+
 /**
  * Animate `el` in by laying a word-split clone over it.
  * @param {HTMLElement} el - element to animate (stays in place, hidden during the animation)
@@ -95,6 +97,8 @@ const neutralizeMedia = (clone) => {
  */
 export const wipeElement = (el) =>
   new Promise((resolve) => {
+    // A second wipe while one runs must not mistake the first one's hiding for the normal state
+    if (el) running.get(el)?.();
     if (!el?.isConnected || prefersReducedMotion() || !el.offsetParent) {
       resolve();
       return;
@@ -121,12 +125,16 @@ export const wipeElement = (el) =>
     const previousVisibility = el.style.visibility;
     el.style.visibility = 'hidden';
 
+    let timer = null;
     const finish = () => {
+      clearTimeout(timer);
+      running.delete(el);
       clone.remove();
       el.style.visibility = previousVisibility;
       resolve();
     };
-    setTimeout(finish, WIPE_MS);
+    running.set(el, finish);
+    timer = setTimeout(finish, WIPE_MS);
   });
 
 /**

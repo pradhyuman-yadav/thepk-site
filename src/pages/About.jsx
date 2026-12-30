@@ -1,12 +1,11 @@
 import useAboutPage from '../hooks/useAboutPage';
 import LoadingSpinner from '../components/LoadingSpinner';
-import ErrorMessage from '../components/ErrorMessage';
 
 const About = () => {
-  const { data, loading, error } = useAboutPage();
+  const { data, loading, error, retry } = useAboutPage();
 
   if (loading) {
-    return <LoadingSpinner />;
+    return <LoadingSpinner title="About Pradhyuman Yadav" />;
   }
 
   if (!data) {
@@ -15,7 +14,12 @@ const About = () => {
         <header className="page-header">
           <h1 className="about-name">Pradhyuman Yadav</h1>
         </header>
-        <ErrorMessage message={`This page could not be loaded right now. ${error}`} />
+        <p className="state-msg" role="alert">
+          This page could not be loaded right now{error ? `: ${error}` : '.'}{' '}
+          <button type="button" className="text-button" onClick={retry}>
+            Try again
+          </button>
+        </p>
       </div>
     );
   }
@@ -144,7 +148,7 @@ const About = () => {
             {projects.map((project, index) => (
               <div key={index} className="project-row">
                 <div className="proj-header">
-                  <span className="proj-name">{project.title}</span>
+                  <h3 className="proj-name">{project.title}</h3>
                   {project.category && <span className="badge-cat">{project.category}</span>}
                   {project.startDate && project.endDate && (
                     <span className="proj-period">{project.startDate} - {project.endDate}</span>

@@ -8,7 +8,7 @@ const LLMChat = () => {
     {
       id: 1,
       role: 'assistant',
-      content: "Hello! I'm an AI assistant powered by a locally deployed open-source SLM/LLM. I can help you with various tasks. Feel free to ask me anything!",
+      content: "Hello! I'm an AI assistant powered by a locally deployed open-source SLM/LLM. I read each message on its own and do not remember earlier ones, so include everything I need in your question.",
       timestamp: new Date()
     }
   ]);
@@ -20,9 +20,12 @@ const LLMChat = () => {
   const [isStreaming, setIsStreaming] = useState(true);
   const messagesBoxRef = useRef(null);
   const nextId = useRef(2);
+  const request = useRef(null);
 
   useEffect(() => {
     fetchModels();
+    // Leaving the page stops the reply, which frees the model for the next visitor
+    return () => request.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -49,7 +52,8 @@ const LLMChat = () => {
     const response = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: selectedModel, prompt })
+      body: JSON.stringify({ model: selectedModel, prompt }),
+      signal: request.current.signal
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
@@ -100,6 +104,8 @@ const LLMChat = () => {
     setInputValue('');
     setIsLoading(true);
     setError('');
+    const controller = new AbortController();
+    request.current = controller;
 
     try {
       if (isStreaming) {
@@ -112,9 +118,9 @@ const LLMChat = () => {
         add('assistant', await requestReply(prompt));
       }
     } catch (err) {
-      setError(err.message);
+      if (!controller.signal.aborted) setError(err.message);
     } finally {
-      setIsLoading(false);
+      if (request.current === controller) setIsLoading(false);
     }
   };
 
@@ -178,7 +184,12 @@ const LLMChat = () => {
           {error && (
             <div className="chat-error-banner" role="alert">
               <p>{error}</p>
-              <button onClick={() => setError('')} aria-label="Dismiss">×</button>
+              {models.length === 0 && (
+                <button type="button" className="text-button" onClick={fetchModels}>
+                  Try again
+                </button>
+              )}
+              <button type="button" onClick={() => setError('')} aria-label="Dismiss">×</button>
             </div>
           )}
 
@@ -193,7 +204,8 @@ const LLMChat = () => {
             ))}
             {isLoading && (
               <div className="msg msg-assistant">
-                <div className="msg-dots">
+                <span className="visually-hidden">Writing a reply</span>
+                <div className="msg-dots" aria-hidden="true">
                   <span className="dot"></span>
                   <span className="dot"></span>
                   <span className="dot"></span>
@@ -211,15 +223,17 @@ const LLMChat = () => {
               aria-label="Message"
               maxLength={MAX_PROMPT}
               className="chat-input-field"
-              disabled={isLoading || models.length === 0}
+              disabled={models.length === 0}
             />
-            <button
-              type="submit"
-              className="chat-send-btn"
-              disabled={isLoading || !inputValue.trim() || models.length === 0}
-            >
-              Send
-            </button>
+            {isLoading ? (
+              <button type="button" className="chat-send-btn" onClick={() => request.current?.abort()}>
+                Stop
+              </button>
+            ) : (
+              <button type="submit" className="chat-send-btn" disabled={!inputValue.trim() || models.length === 0}>
+                Send
+              </button>
+            )}
           </form>
         </div>
       </div>

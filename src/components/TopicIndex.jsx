@@ -4,9 +4,11 @@ import { countCategories } from '../utils/categorize';
 
 /**
  * Topic links grouped into Companies and Topics, with article counts.
- * @param {{articles: Array, active?: String}} props - active is the selected topic slug, if any
+ * @param {{articles: Array, active?: String, heading?: String}} props - active is the selected topic slug,
+ *   if any; heading is the tag for the group names, one level below the heading above them
  */
-const TopicIndex = ({ articles, active }) => {
+const TopicIndex = ({ articles, active, heading = 'h3' }) => {
+  const Heading = heading;
   const counts = countCategories(articles);
   const groups = [
     { label: 'Companies', items: counts.filter((c) => c.kind === 'company') },
@@ -17,7 +19,7 @@ const TopicIndex = ({ articles, active }) => {
     <nav className="topic-index" aria-label="Article topics">
       {groups.map((group) => (
         <div key={group.label} className="topic-group">
-          <h3 className="topic-group-label">{group.label}</h3>
+          <Heading className="topic-group-label">{group.label}</Heading>
           <ul className="topic-list">
             {group.items.map((c) => (
               <li key={c.slug}>

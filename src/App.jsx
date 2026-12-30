@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import Layout from './components/Layout';
+import PageErrorBoundary from './components/PageErrorBoundary';
 import { ROUTES, preloadPage, preloadRoute } from './routes';
 import { NAV_LINKS } from './seo/siteMeta';
 import { RouteSeo } from './hooks/useSeo';
@@ -13,6 +14,29 @@ import './styles/tools.css';
 const routeKey = (location) => location.pathname + location.search;
 
 
+const SLOW_MS = 300; // a page whose code takes longer than this shows its loading state meanwhile
+
+const safeDecode = (text) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
+const scrollToHash = (hash) => {
+  if (hash) document.getElementById(safeDecode(hash.slice(1)))?.scrollIntoView();
+};
+
+// Move keyboard and screen reader users to the new page's heading, unless they are already in it
+const focusHeading = (root) => {
+  if (root.contains(document.activeElement)) return;
+  const heading = root.querySelector('h1');
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+};
+
 // The new page replaces the old one as soon as its code is here, and its words wipe in. Later
 // content (loaded data, show more, new messages) wipes in as it appears.
 function AnimatedRoutes() {
@@ -22,10 +46,15 @@ function AnimatedRoutes() {
   const firstRender = useRef(true);
 
   useEffect(() => {
-    if (routeKey(location) === routeKey(displayLocation)) return undefined;
+    if (location === displayLocation) return undefined;
+    if (routeKey(location) === routeKey(displayLocation)) {
+      scrollToHash(location.hash);
+      return undefined;
+    }
     let cancelled = false;
     // Usually loaded already (see preloadOnIntent), so this resolves straight away
-    preloadRoute(location.pathname).then(() => {
+    const slow = new Promise((resolve) => setTimeout(resolve, SLOW_MS));
+    Promise.race([preloadRoute(location.pathname), slow]).then(() => {
       if (cancelled) return;
       window.scrollTo(0, 0);
       setDisplayLocation(location);
@@ -41,20 +70,28 @@ function AnimatedRoutes() {
     // Lets the background fill drop the old page's layout and re-measure straight away
     window.dispatchEvent(new Event('pagechange'));
     const stopWatching = watchForNewContent(root);
+    scrollToHash(displayLocation.hash);
     // On a first visit the server's text is already on screen: hiding it to animate it back in
     // would only make the site look slow
+    let current = true;
     if (firstRender.current) firstRender.current = false;
-    else wipeElement(root);
-    return stopWatching;
+    else wipeElement(root).then(() => current && focusHeading(root));
+    return () => {
+      current = false;
+      stopWatching();
+    };
   }, [displayLocation]);
 
   return (
     <div ref={rootRef} className="route-root">
-      <Routes location={displayLocation}>
-        {ROUTES.map((route) => (
-          <Route key={route.path} path={route.path} element={<route.Page />} />
-        ))}
-      </Routes>
+      <RouteSeo location={displayLocation} />
+      <PageErrorBoundary key={routeKey(displayLocation)}>
+        <Routes location={displayLocation}>
+          {ROUTES.map((route) => (
+            <Route key={route.path} path={route.path} element={<route.Page />} />
+          ))}
+        </Routes>
+      </PageErrorBoundary>
     </div>
   );
 }
@@ -82,7 +119,6 @@ function App() {
   return (
     <ThemeProvider>
       <Router>
-        <RouteSeo />
         <Layout>
           <AnimatedRoutes />
         </Layout>

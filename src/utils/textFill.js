@@ -45,6 +45,7 @@ const pickOrientation = (random) => {
  * @param {Array<{text:string, font:(size:number)=>string}>} options.words - vocabulary
  * @param {(text:string, font:string) => {w:number, ascent:number, descent:number}} options.measure - text metrics
  * @param {() => number} options.random - PRNG
+ * @param {Array} [options.keep] - words already placed that stay; only the space around them is filled
  * @param {number[]} [options.sizes] - font sizes, ascending
  * @param {number} [options.cell] - grid resolution in px (also the minimum gap between words)
  * @param {number} [options.gapCells] - extra empty cells kept after each word
@@ -58,6 +59,7 @@ export function* fillSteps({
   words,
   measure,
   random,
+  keep = [],
   sizes = DEFAULT_SIZES,
   cell = 2,
   gapCells = 1,
@@ -74,6 +76,14 @@ export function* fillSteps({
     const x1 = Math.min(cols, Math.ceil(r.right / cell));
     const y0 = Math.max(0, Math.floor(r.top / cell));
     const y1 = Math.min(rows, Math.ceil(r.bottom / cell));
+    for (let y = y0; y < y1; y += 1) occupied.fill(1, y * cols + x0, Math.max(y * cols + x0, y * cols + x1));
+  }
+
+  for (const p of keep) {
+    const x0 = Math.max(0, Math.floor(p.x / cell));
+    const x1 = Math.min(cols, x0 + Math.ceil(p.w / cell) + gapCells);
+    const y0 = Math.max(0, Math.floor(p.y / cell));
+    const y1 = Math.min(rows, y0 + Math.ceil(p.h / cell) + gapCells);
     for (let y = y0; y < y1; y += 1) occupied.fill(1, y * cols + x0, Math.max(y * cols + x0, y * cols + x1));
   }
 
@@ -145,6 +155,23 @@ export function* fillSteps({
   }
   return placed;
 }
+
+/**
+ * Split placed words into those that still fit and those that real content now covers.
+ * @returns {{kept: Array, covered: Array}}
+ */
+export const splitCovered = (placed, blocked, width, height) => {
+  const kept = [];
+  const covered = [];
+  for (const p of placed) {
+    const fits =
+      p.x + p.w <= width &&
+      p.y + p.h <= height &&
+      !blocked.some((r) => p.x < r.right && p.x + p.w > r.left && p.y < r.bottom && p.y + p.h > r.top);
+    (fits ? kept : covered).push(p);
+  }
+  return { kept, covered };
+};
 
 /** Run fillSteps to completion (tests and small regions). */
 export const fillRegion = (options) => {

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { fillRegion, fillSteps, mulberry32, ORIENTATIONS, drawFill, pickReplacement } from '../../src/utils/textFill.js';
+import { fillRegion, fillSteps, mulberry32, ORIENTATIONS, drawFill, pickReplacement, splitCovered } from '../../src/utils/textFill.js';
 
 const words = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'OpenAI', 'Anthropic', 'chips', 'model'].map((text) => ({
   text,
@@ -175,5 +175,35 @@ describe('pickReplacement', () => {
   it('returns null when nothing fits', () => {
     const tiny = { text: 'x', font: '1px Test', size: 8, rotation: 0, x: 0, y: 0, w: 1, h: 1 };
     expect(pickReplacement(tiny, words, measure, mulberry32(1))).toBeNull();
+  });
+});
+
+describe('refilling after content moves', () => {
+  const words = ['Daily', 'chips', 'News'].map((text) => ({ text, font: (size) => `${size}px x` }));
+  const measure = (text, font) => {
+    const size = parseInt(font, 10);
+    return { w: text.length * size * 0.5, ascent: size * 0.7, descent: size * 0.2 };
+  };
+  const base = { width: 400, height: 200, words, measure };
+  const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  it('keeps every word that is still clear and fills only the freed space', () => {
+    const before = fillRegion({ ...base, blocked: [{ left: 0, top: 0, right: 200, bottom: 60 }], random: mulberry32(1) });
+    const moved = [{ left: 100, top: 90, right: 300, bottom: 150 }];
+    const { kept, covered } = splitCovered(before, moved, 400, 200);
+    expect(kept.length + covered.length).toBe(before.length);
+    expect(covered.length).toBeGreaterThan(0);
+    expect(kept.length).toBeGreaterThan(before.length / 3);
+    const added = fillRegion({ ...base, blocked: moved, keep: kept, random: mulberry32(2) });
+    expect(added.some((p) => p.y < 60 && p.x < 200)).toBe(true);
+    for (const p of added) {
+      expect(kept.some((k) => hit(p, k))).toBe(false);
+      expect(p.x < 300 && p.x + p.w > 100 && p.y < 150 && p.y + p.h > 90).toBe(false);
+    }
+  });
+
+  it('drops words that no longer fit a shorter section', () => {
+    const { kept, covered } = splitCovered([{ x: 0, y: 0, w: 10, h: 10 }, { x: 0, y: 95, w: 10, h: 10 }], [], 100, 100);
+    expect([kept.length, covered.length]).toEqual([1, 1]);
   });
 });

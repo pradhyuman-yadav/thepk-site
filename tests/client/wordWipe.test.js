@@ -86,6 +86,20 @@ describe('wipeElement', () => {
     window.matchMedia = original;
   });
 
+  it('leaves the element visible when a second wipe starts during the first', async () => {
+    vi.useFakeTimers();
+    const el = html('<p>Quick clicks</p>').firstElementChild;
+    const first = wipeElement(el);
+    vi.advanceTimersByTime(WIPE_MS / 2);
+    const second = wipeElement(el);
+    await first;
+    expect(document.querySelectorAll('[data-wipe-clone]')).toHaveLength(1);
+    vi.advanceTimersByTime(WIPE_MS + 50);
+    await second;
+    expect(el.style.visibility).toBe('');
+    expect(document.querySelectorAll('[data-wipe-clone]')).toHaveLength(0);
+  });
+
   it('replaces iframes in the clone so embeds do not reload', () => {
     const el = html('<div><iframe src="about:blank"></iframe><p>text</p></div>').firstElementChild;
     wipeElement(el);

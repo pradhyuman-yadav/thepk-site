@@ -4,10 +4,11 @@
  *
  * For each section of the page: first decide every word and its place (fillSteps, no drawing), then
  * draw the words one after another. A finished section is a picture that scrolls with the page, so it
- * is not drawn again. Each section is split into short strips, so changing one word touches a small
+ * is not drawn again. When content moves, only the words it now covers are erased and only the space it
+ * freed is filled. Each section is split into short strips, so changing one word touches a small
  * canvas and not the whole section.
  */
-import { drawFill, fillSteps, mulberry32, pickReplacement } from './textFill';
+import { drawFill, fillSteps, mulberry32, pickReplacement, splitCovered } from './textFill';
 import { measureText, withFonts } from './backdropType';
 
 export const FILL_MS = 900; // a section's words appear one by one over about this long
@@ -39,13 +40,14 @@ export const drawOrder = (placed, from) => {
  * @param {number} [env.sliceMs] - longest stretch of work at a time
  */
 export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs = 8 }) => {
-  const sections = new Map(); // id -> { strips, stripHeight, ratio, width, placed, visible, job }
+  const sections = new Map(); // id -> { strips, stripHeight, ratio, width, height, placed, visible, job }
   let queue = [];
   let working = false;
   let style = null; // { words }
   let ink = '#000';
   let styleReady = Promise.resolve();
-  let still = false;
+  let still = false; // reduced motion
+  let paused = false; // the visitor pressed pause
   let stopped = false;
   let swapTimer = null;
 
@@ -64,7 +66,7 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
 
   // Size every strip, which also empties it
   const prepare = (section, { width, height, ratio }) => {
-    Object.assign(section, { width, ratio, placed: null });
+    Object.assign(section, { width, height, ratio, placed: null, parked: null });
     section.contexts = section.strips.map((canvas, i) => {
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(Math.max(1, Math.min(section.stripHeight, height - i * section.stripHeight)) * ratio);
@@ -95,8 +97,19 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
     const stale = () => stopped || !section || section.job !== job.job;
     if (stale()) return;
 
+    // A change inside the page keeps every word that is still clear of the content
+    const before = section.placed || section.parked;
+    const update = job.instant && before && section.width === job.width && section.ratio === job.ratio;
+    const { kept, covered } = update ? splitCovered(before, job.blocked, job.width, job.height) : { kept: [], covered: [] };
+    const sameCanvas = update && section.placed && section.height === job.height;
+    // Real content comes first: uncover it before working out what fills the gaps
+    if (sameCanvas) {
+      section.placed = kept;
+      covered.forEach((p) => erase(section, p));
+    }
+
     // 1. Decide every word and its place
-    const steps = fillSteps({ width: job.width, height: job.height, blocked: job.blocked, words: style.words, measure: measureText, random: mulberry32(job.seed) });
+    const steps = fillSteps({ width: job.width, height: job.height, blocked: job.blocked, keep: kept, words: style.words, measure: measureText, random: mulberry32(job.seed) });
     let r = steps.next();
     let until = performance.now() + sliceMs;
     while (!r.done) {
@@ -110,9 +123,17 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
     if (stale()) return;
 
     // 2. Draw them one after another
-    const placed = r.value;
+    if (sameCanvas) {
+      paint(section, r.value);
+      section.placed = [...section.placed, ...r.value]; // a word may have been swapped meanwhile
+      post({ type: 'started', id: job.id, job: job.job });
+      post({ type: 'finished', id: job.id, job: job.job, words: section.placed.length, drawn: r.value.length });
+      return;
+    }
+    const placed = [...kept, ...r.value];
     const words = drawOrder(placed, job.from);
     prepare(section, job);
+    section.parked = placed; // if content moves before the last word is drawn, continue from this layout
     post({ type: 'started', id: job.id, job: job.job });
     if (still || job.instant) {
       paint(section, words);
@@ -132,13 +153,14 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
       }
     }
     section.placed = placed;
-    post({ type: 'finished', id: job.id, job: job.job, words: placed.length });
+    section.parked = null;
+    post({ type: 'finished', id: job.id, job: job.job, words: placed.length, drawn: placed.length });
   };
 
   // One on-screen word changes at a time; only its own strip is touched
   const swapOne = () => {
     const ready = [...sections.values()].filter((s) => s.placed?.length && s.visible);
-    if (working || !ready.length) return;
+    if (working || paused || !ready.length) return;
     const section = ready[Math.floor(Math.random() * ready.length)];
     const { placed, visible, job } = section;
     let index = -1;
@@ -189,7 +211,7 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
     },
     /** A section's canvases, once */
     add({ id, strips, stripHeight }) {
-      sections.set(id, { strips, stripHeight, contexts: [], placed: null, visible: null, job: 0 });
+      sections.set(id, { strips, stripHeight, contexts: [], placed: null, parked: null, visible: null, job: 0 });
     },
     /** Fill a section. A newer job for the same section replaces this one. */
     fill(job) {
@@ -204,6 +226,21 @@ export const createPainter = ({ frame, post, loadFonts = async () => {}, sliceMs
     visible({ id, range }) {
       const section = sections.get(id);
       if (section) section.visible = range;
+    },
+    paused({ value }) {
+      paused = value;
+    },
+    /** Free the memory of a section far from the screen, but remember its words so it comes back the same */
+    park({ id }) {
+      const section = sections.get(id);
+      if (!section?.placed) return;
+      section.parked = section.placed;
+      section.placed = null;
+      section.contexts = [];
+      section.strips.forEach((canvas) => {
+        canvas.width = 0;
+        canvas.height = 0;
+      });
     },
     remove({ id }) {
       sections.delete(id);

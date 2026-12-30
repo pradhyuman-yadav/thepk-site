@@ -3496,13 +3496,6 @@ body {
 }
 
 /* Error Message Styles */
-.error-message-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 2rem 1rem;
-  background-color: var(--page-bg);
-}
 
 .error-message {
   border-left: 4px solid var(--border-color);
@@ -3573,10 +3566,8 @@ body {
   cursor: pointer;
 }
 
-.model-select:hover,
-.model-select:focus {
+.model-select:hover {
   border-color: var(--text-color);
-  outline: none;
 }
 
 .chat-main {
@@ -4226,7 +4217,7 @@ body {
   opacity: .88;
 }
 
-.art-body p:first-child::first-letter {
+.art-body > p:first-child::first-letter {
   float: left;
   font-size: 3.8em;
   line-height: .8;
@@ -4527,24 +4518,6 @@ body {
 }
 
 /* ========== END NEWSPAPER DESIGN ADDITIONS ========== */
-
-/* Print styles */
-@media print {
-  .layout {
-    padding: 0;
-  }
-
-  .page-container {
-    box-shadow: none;
-    border: none;
-    width: 100%;
-    height: auto;
-  }
-
-  .dark-mode-toggle {
-    display: none;
-  }
-}
 
 /* ==========================================================================
    Redesign pass (Sept 2026): shape lock, reduced motion, home front page,
@@ -5339,7 +5312,7 @@ body {
   margin: 0 0 1rem;
 }
 
-.art-body p:first-child::first-letter {
+.art-body > p:first-child::first-letter {
   font-family: var(--font-display);
   font-weight: 900;
   font-size: 4.6em;
@@ -6314,4 +6287,264 @@ body {
 
 .tool-interface > * {
   min-width: 0;
+}
+
+/* ==========================================================================
+   Audit pass (Dec 2026): narrow screens, long content, focus, contrast, print
+   ========================================================================== */
+
+:root {
+  --control-border: #767672; /* 3:1 or better against the page, for inputs and buttons */
+  --placeholder: #63635f;
+}
+
+[data-theme="dark"],
+[data-dark="1"] {
+  --control-border: #8a8a86;
+  --placeholder: #a5a5a0;
+}
+
+::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+/* Nothing inside the column may push it wider than the screen */
+.page-container,
+.main-content,
+.route-root {
+  min-width: 0;
+}
+
+.page-container {
+  justify-self: stretch; /* centring sizes it to its content, which can be wider than a small phone */
+}
+
+.main-content:focus,
+h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.skip-link {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  padding: 0.75rem 1.25rem;
+  background: var(--ink);
+  color: var(--page);
+  transform: translateY(-110%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.site-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+.site-controls .dark-mode-toggle,
+.site-controls .dark-mode-toggle:hover {
+  min-width: 28px;
+  min-height: 28px;
+  margin-left: 0;
+}
+
+/* Article text: long words wrap; code and tables scroll inside their own box */
+.art-title,
+.art-body,
+.article-card-title,
+.article-card-excerpt,
+.home-lead-title,
+.home-more-title {
+  overflow-wrap: anywhere;
+}
+
+.art-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  break-inside: avoid;
+}
+
+.art-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.art-body img {
+  max-width: 100%;
+  height: auto;
+}
+
+.art-body > p:first-child {
+  break-inside: avoid;
+  text-indent: 0;
+}
+
+/* About */
+.about-page .about-name {
+  font-size: clamp(2.2rem, 5vw, 4.2rem);
+  line-height: 1;
+}
+
+.about-page .profile-row {
+  flex-wrap: wrap;
+}
+
+.about-page .profile-info {
+  min-width: min(100%, 14rem);
+}
+
+.about-page .proj-name {
+  margin: 0;
+}
+
+.section-header {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.section-header::after {
+  min-width: 0;
+}
+
+/* Chat */
+.llm-chat-page .chat-container,
+.llm-chat-page .chat-sidebar {
+  min-width: 0;
+}
+
+.msg-bubble {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.msg-time {
+  opacity: 0.75;
+}
+
+.chat-form,
+.model-select {
+  border-color: var(--control-border);
+}
+
+.chat-form {
+  border-top: 1px solid var(--control-border);
+}
+
+.chat-input-field {
+  min-width: 0;
+}
+
+.chat-input-field:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -4px;
+}
+
+.chat-send-btn,
+.chat-send-btn:hover:not(:disabled) {
+  flex-shrink: 0;
+  opacity: 1;
+}
+
+.chat-send-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.chat-send-btn:disabled {
+  background: var(--muted);
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+.chat-send-btn:focus-visible {
+  outline-offset: -5px;
+  outline-color: var(--page);
+}
+
+.dcmetro-iframe:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.state-msg {
+  opacity: 0.85;
+}
+
+/* The nameplate always fits its column, also with enlarged text */
+@media (min-width: 860px) {
+  .site-title-vertical {
+    max-height: calc(100dvh - 2.5rem);
+    font-size: clamp(1.5rem, calc((100dvh - 2.5rem) / 8.8), 120px);
+  }
+}
+
+@media print {
+  :root,
+  [data-theme="dark"],
+  [data-dark="1"] {
+    --page: #fff;
+    --bg: #fff;
+    --bg-color: #fff;
+    --page-bg: #fff;
+    --ink: #000;
+    --text-color: #000;
+    --muted: #fff;
+    --border: #999;
+  }
+
+  .backdrop-layer,
+  .site-ribbon,
+  .skip-link,
+  .topic-filter,
+  .articles-more,
+  .chat-form,
+  .related-articles,
+  .dcmetro-embed {
+    display: none !important;
+  }
+
+  .layout,
+  .page-container {
+    display: block;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .name-branding {
+    position: static;
+    height: auto;
+    padding: 0 0 1rem;
+  }
+
+  .site-title-vertical {
+    writing-mode: horizontal-tb;
+    font-size: 20pt;
+  }
+
+  .messages-box {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .art-body {
+    columns: auto;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+    line-height: 1.15;
+  }
 }

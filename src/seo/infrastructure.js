@@ -9,7 +9,7 @@
 export const INFRA_PATH = [
   { name: 'Visitor', detail: 'Browser or API client' },
   { name: 'DNS', detail: 'GoDaddy records for thepk.in' },
-  { name: 'Edge proxy', detail: 'Azure and Pangolin: SSL, routing' },
+  { name: 'Edge proxy', detail: 'Cloud server with Pangolin: SSL, routing' },
   { name: 'Home server', detail: 'Intel N150 mini PC, every service in Docker' },
 ];
 
@@ -19,7 +19,7 @@ export const INFRA_GROUPS = [
     name: 'Site',
     nodes: [
       { name: 'Frontend', detail: 'React and Vite, this site', url: '/', access: 'open' },
-      { name: 'Backend API', detail: 'REST API and LLM proxy' },
+      { name: 'Backend API', detail: 'Private API for the model' },
       { name: 'SLM / LLM', detail: 'Llama 3.2 on Ollama', url: '/llm-chat', access: 'open' },
     ],
   },
@@ -29,7 +29,7 @@ export const INFRA_GROUPS = [
       { name: 'Portainer', detail: 'Docker management' },
       { name: 'Squidex', detail: 'Headless CMS', url: 'https://squidex.thepk.in', access: 'open' },
       { name: 'n8n', detail: 'Workflow automation', url: 'https://n8n.thepk.in', access: 'open' },
-      { name: 'Dashboard', detail: 'Homer service dashboard', access: 'sign-in' },
+      { name: 'Dashboard', detail: 'Glance service dashboard', access: 'sign-in' },
       { name: 'Excalidraw', detail: 'Architecture diagrams', access: 'sign-in' },
     ],
   },

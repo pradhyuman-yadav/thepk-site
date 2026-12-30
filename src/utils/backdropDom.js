@@ -22,7 +22,8 @@ export const TEXT_PAD = 4; // clearance around real text
 export const BOX_PAD = 2; // clearance around controls, rules and filled boxes
 // Elements kept clear as whole boxes; [data-backdrop-block] lets components reserve an area (e.g. an animated lane)
 const SOLID = 'img, svg, canvas, video, iframe, input, textarea, select, button, hr, progress, meter, [data-backdrop-block]';
-const SKIP = '.backdrop-layer, [data-wipe-clone], script, style';
+const SKIP = '.backdrop-layer, [data-wipe-clone], [data-backdrop-block] *, script, style';
+const MARKER = 18; // list bullets and <summary> triangles sit outside the measured text
 
 /**
  * Vocabulary from the current edition: title words, topic names and the masthead.
@@ -73,7 +74,9 @@ export const fontFiles = (faces) => {
       });
     }
   }
-  return files;
+  // One weight per use: the heaviest file stands in for lighter ones the background never asks for
+  const has = (f, weight) => files.some((o) => o.family === f.family && o.style === f.style && o.weight === weight);
+  return files.filter((f) => !(f.weight === '800' && has(f, '900')));
 };
 
 // Hidden content (closed <details>, display:none, content-visibility) still reports boxes in some
@@ -88,9 +91,12 @@ export const isTransparent = (color) =>
  * controls, borders, and filled backgrounds. A generator that yields between batches so long
  * pages never block the main thread; its return value is the rectangle list.
  * @param {Element} root
- * @param {{left:number, top:number}} origin
+ * @param {Element|{left:number, top:number}} layer - what the rectangles are relative to. An element is
+ *   measured again after every pause, because the visitor may have scrolled in between.
  */
-export function* collectBlocked(root, origin) {
+export function* collectBlocked(root, layer) {
+  const readOrigin = () => (layer.getBoundingClientRect ? layer.getBoundingClientRect() : layer);
+  let origin = readOrigin();
   const out = [];
   const pushRect = (r, pad) => {
     if (!(r.right - r.left > 0) || !(r.bottom - r.top > 0)) return;
@@ -115,13 +121,19 @@ export function* collectBlocked(root, origin) {
     range.selectNodeContents(walker.currentNode);
     for (const r of range.getClientRects?.() || []) pushRect(r, TEXT_PAD);
     count += 1;
-    if (count % 150 === 0) yield;
+    if (count % 150 === 0) {
+      yield;
+      origin = readOrigin();
+    }
   }
 
   // Media, controls, borders and filled backgrounds
   const elements = root.querySelectorAll('*');
   for (let i = 0; i < elements.length; i += 1) {
-    if (i % 150 === 149) yield;
+    if (i % 150 === 149) {
+      yield;
+      origin = readOrigin();
+    }
     const el = elements[i];
     if (el.closest(SKIP) || !isRendered(el)) continue;
     if (el.matches(SOLID)) {
@@ -131,6 +143,10 @@ export function* collectBlocked(root, origin) {
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.display === 'contents') continue;
     const r = el.getBoundingClientRect();
+    if (cs.display === 'list-item' && cs.listStyleType !== 'none') {
+      const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4 || 20;
+      pushRect({ left: r.left - MARKER, right: r.left + MARKER, top: r.top, bottom: Math.min(r.bottom, r.top + line) }, 0);
+    }
     if (!isTransparent(cs.backgroundColor)) {
       pushRect(r, BOX_PAD);
       continue;

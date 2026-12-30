@@ -122,3 +122,34 @@ describe('data-backdrop-block', () => {
     expect(rects).toEqual([{ left: 10 - BOX_PAD, top: 10 - BOX_PAD, right: 24 + BOX_PAD, bottom: 50 + BOX_PAD }]);
   });
 });
+
+describe('collectBlocked while the page scrolls', () => {
+  it('measures against where the layer is now, not where it was at the start', () => {
+    const root = document.createElement('div');
+    root.innerHTML = Array.from({ length: 200 }, () => '<button>x</button>').join('');
+    document.body.appendChild(root);
+    let scroll = 0;
+    const layer = { getBoundingClientRect: () => ({ left: 0, top: -scroll }) };
+    root.querySelectorAll('button').forEach((b) => {
+      b.getBoundingClientRect = () => rect(0, 100 - scroll, 50, 20);
+    });
+    const gen = collectBlocked(root, layer);
+    let r = gen.next();
+    while (!r.done) {
+      scroll += 300; // the visitor scrolls between two slices
+      r = gen.next();
+    }
+    expect(new Set(r.value.map((b) => b.top + BOX_PAD))).toEqual(new Set([100]));
+  });
+
+  it('ignores what moves inside a reserved area', () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<div data-backdrop-block><button>x</button></div>';
+    document.body.appendChild(root);
+    root.firstElementChild.getBoundingClientRect = () => rect(0, 0, 100, 10);
+    root.querySelector('button').getBoundingClientRect = () => rect(0, 0, 40, 10);
+    const blocked = run(collectBlocked(root, { left: 0, top: 0 }));
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0].right).toBe(100 + BOX_PAD);
+  });
+});

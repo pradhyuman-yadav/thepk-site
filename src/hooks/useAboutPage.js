@@ -27,7 +27,7 @@ export const resetAboutCache = () => {
 /**
  * About page data from the CMS, through this site's server. A direct visit gets it inlined as
  * window.__INITIAL_ABOUT__. If it cannot be loaded, `data` stays null: never show made-up details here.
- * @returns {{data: Object|null, loading: Boolean, error: String|null}}
+ * @returns {{data: Object|null, loading: Boolean, error: String|null, retry: Function}}
  */
 export const useAboutPage = () => {
   const [state, setState] = useState(() => {
@@ -46,7 +46,8 @@ export const useAboutPage = () => {
     };
   }, [state.loading]);
 
-  return state;
+  const retry = () => setState({ data: null, loading: true, error: null });
+  return { ...state, retry };
 };
 
 export default useAboutPage;

@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
 import { STATIC_ROUTES, SITE_NAME, pageTitle, canonicalUrl } from '../seo/siteMeta';
 
 const setMeta = (attr, key, value) => {
@@ -53,10 +52,10 @@ export const useSeo = (seo) => {
 };
 
 /**
- * Applies STATIC_ROUTES meta on navigation. Render it before <Routes> so page-level useSeo calls run after it.
+ * Applies STATIC_ROUTES meta for the page on screen. Render it before <Routes> so page-level useSeo calls run after it.
+ * @param {{location: {pathname: String}}} props
  */
-export const RouteSeo = () => {
-  const { pathname } = useLocation();
+export const RouteSeo = ({ location: { pathname } }) => {
   const route = STATIC_ROUTES[pathname];
   useSeo(route ? { ...route, path: pathname } : null);
   return null;

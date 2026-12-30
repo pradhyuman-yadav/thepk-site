@@ -8,8 +8,6 @@ import { clampDescription } from '../seo/siteMeta';
 
 const ArticleSkeleton = () => (
   <div className="article-display skeleton" aria-hidden="true">
-    <span className="skeleton-line skeleton-line--title" />
-    <span className="skeleton-line skeleton-line--title short" />
     <span className="skeleton-line skeleton-line--meta" />
     {[0, 1, 2, 3, 4, 5].map((i) => <span key={i} className="skeleton-line" />)}
   </div>
@@ -28,7 +26,8 @@ const Breadcrumb = ({ section }) => (
 const SingleArticle = () => {
   const { id } = useParams();
   const { articles } = useArticles();
-  const { article, loading, error } = useArticle(id);
+  const { article, loading, error, retry } = useArticle(id);
+  const preview = articles.find((a) => a.id === id); // title and date are often known before the text
   const section = article && (article.categories.find((c) => c.kind === 'topic') || article.categories[0]);
   const related = article ? relatedArticles(article, articles) : [];
   // Stable object: React 19 rewrites innerHTML whenever a new dangerouslySetInnerHTML object arrives,
@@ -38,13 +37,20 @@ const SingleArticle = () => {
   useSeo(
     article
       ? { title: article.title, description: clampDescription(article.summary), path: `/article/${article.id}`, type: 'article' }
-      : null
+      : { title: preview?.title || (loading ? 'Article' : error ? 'Article not loaded' : 'Article not found'), path: `/article/${id}`, type: 'article' }
   );
 
   if (loading) {
     return (
       <div className="single-article-page">
         <Breadcrumb />
+        {preview ? (
+          <header className="art-header">
+            <h1 className="art-title">{preview.title}</h1>
+          </header>
+        ) : (
+          <h1 className="visually-hidden">Loading article</h1>
+        )}
         <ArticleSkeleton />
       </div>
     );
@@ -54,8 +60,19 @@ const SingleArticle = () => {
     return (
       <div className="single-article-page">
         <Breadcrumb />
-        <p className="state-msg">
+        <header className="art-header">
+          <h1 className="art-title">{error ? preview?.title || 'Article not loaded' : 'Article not found'}</h1>
+        </header>
+        <p className="state-msg" role="alert">
           {error ? 'This article could not be loaded right now.' : 'This article does not exist or was removed.'}{' '}
+          {error && (
+            <>
+              <button type="button" className="text-button" onClick={retry}>
+                Try again
+              </button>{' '}
+              or{' '}
+            </>
+          )}
           <Link to="/articles" className="text-link">Browse all articles</Link>
         </p>
       </div>

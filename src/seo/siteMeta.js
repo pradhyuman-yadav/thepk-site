@@ -56,7 +56,7 @@ export const STATIC_ROUTES = {
   },
   '/pipeline': {
     title: 'Self-Hosted Infrastructure Pipeline',
-    description: 'How thepk.in is served: DNS, an Azure reverse proxy, and a containerized home server running the frontend, API, and a local LLM.',
+    description: 'How thepk.in is served: DNS, a Pangolin edge proxy, and a containerized home server running the frontend, API, and a local LLM.',
   },
   '/dc-metro': {
     title: 'DC Metro Real-Time Transit',

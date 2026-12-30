@@ -52,7 +52,7 @@ const InfraFlow = () => (
     <div className="infra-groups">
       {INFRA_GROUPS.map((group) => (
         <section key={group.name} className="infra-group" aria-label={`${group.name} services`}>
-          <h3 className="infra-group-name">{group.name}</h3>
+          <h2 className="infra-group-name">{group.name}</h2>
           <ul className="infra-group-list">
             {group.nodes.map((node) => (
               <li key={node.name}>

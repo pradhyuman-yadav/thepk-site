@@ -102,6 +102,35 @@ describe('createPainter', () => {
     send({ type: 'stop' });
   });
 
+  it('keeps the words that are still clear when content moves', async () => {
+    const { fill, strips, send } = await setup({ reduced: true });
+    fill();
+    await flush();
+    const total = posts.at(-1).words;
+    strips.forEach((s) => s.log.splice(0));
+    fill({ job: 2, instant: true, blocked: [{ left: 0, top: 0, right: 80, bottom: 40 }] });
+    await flush();
+    const done = posts.at(-1);
+    expect(done).toMatchObject({ type: 'finished', job: 2 });
+    expect(done.drawn).toBeLessThan(total / 2);
+    expect(strips.some((s) => s.log.includes('ERASE'))).toBe(true);
+    send({ type: 'stop' });
+  });
+
+  it('gives memory back for a parked section and brings the same words back', async () => {
+    const { fill, strips, drawn, send } = await setup({ reduced: true });
+    fill();
+    await flush();
+    const words = drawn();
+    send({ type: 'park', id: 0 });
+    expect(strips.map((s) => s.log.sized)).toEqual([0, 0]);
+    fill({ job: 2, instant: true });
+    await flush();
+    expect(strips[0].log.sized).toBe(300);
+    expect(drawn()).toBeGreaterThanOrEqual(words);
+    send({ type: 'stop' });
+  });
+
   it('drops an outdated job when a newer one arrives', async () => {
     const { fill, send } = await setup();
     fill();

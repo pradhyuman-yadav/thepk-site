@@ -5,16 +5,16 @@ import { SERVICES } from '../seo/siteMeta';
 const Pipeline = () => {
   const cards = [
     { label: 'User / Client', value: 'End user accessing the platform via browser or API client. Requests flow through the entire infrastructure.' },
-    { label: 'DNS: GoDaddy', value: 'Manages DNS records for thepk.in. Routes traffic to Azure endpoints, handles global propagation.' },
-    { label: 'Azure + Pangolin', value: 'SSL termination, reverse proxy, DDoS protection, CORS headers, rate limiting, failover routing.' },
+    { label: 'DNS: GoDaddy', value: 'Manages the DNS records for thepk.in and points them at the edge server.' },
+    { label: 'Edge: Pangolin', value: 'A small cloud server running Pangolin and Traefik: SSL termination, reverse proxy, sign-in for private services, and an encrypted tunnel to the home server.' },
     { label: 'Home Server', value: 'AZW MINI S Mini PC with an Intel N150 (4c, 3.6 GHz), 16 GB DDR4, 512 GB SSD. All services containerized.' },
-    { label: 'Frontend: React/Vite', value: 'React 19 + Vite 7, React Router v7, responsive CSS, A4 design, dark mode, Squidex CMS integration.' },
-    { label: 'Backend: REST API', value: 'API server with Squidex OAuth2 flow, API key auth, LLM proxy, rich text conversion, error handling.' },
+    { label: 'Frontend: React/Vite', value: 'React 19 + Vite 7, React Router v7, a generated word background drawn in a web worker, dark mode, Squidex CMS integration.' },
+    { label: 'Backend: REST API', value: 'A Node server for this site (pages, articles, rate-limited chat) and a private FastAPI service in front of the model.' },
     { label: 'SLM/LLM: MLOps', value: 'Llama 3.2 via Ollama. Streaming + non-streaming modes. Optimized for Intel N150 edge inference.' },
     { label: 'Portainer', value: 'Docker container management: real-time monitoring, image/volume management, stack deployments.' },
     { label: 'Squidex CMS', value: 'Headless CMS with GraphQL & REST APIs, content versioning, OAuth2 client credentials, multi-tenancy.' },
     { label: 'n8n Automation', value: 'Low-code workflow automation: event-driven triggers, multi-service integration, custom nodes.' },
-    { label: 'Dashboard: Homer', value: 'Unified service dashboard for quick-access links, health status, and internal operations overview.' },
+    { label: 'Dashboard: Glance', value: 'Unified service dashboard for quick-access links, health status, and internal operations overview.' },
     { label: 'Excalidraw', value: 'Collaborative architecture diagrams, whiteboarding, multi-format export, version control for designs.' },
   ];
 
