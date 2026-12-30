@@ -71,7 +71,7 @@ export const STATIC_ROUTES = {
     description: 'Privacy policy for the apps and games published by Pradhyuman Yadav: what each app stores, what it sends, and how to reach me.',
   },
   '/tools/git-commit-generator': { title: 'Git Commit Message Generator', description: 'Turn a plain description of your changes into a clear git commit message.' },
-  '/tools/code-formatter': { title: 'Code Formatter', description: 'Format and beautify JavaScript, Python, HTML, and CSS in the browser.' },
+  '/tools/code-formatter': { title: 'Code Formatter', description: 'Format JavaScript, TypeScript, HTML, CSS, and JSON in the browser with Prettier.' },
   '/tools/api-tester': { title: 'API Tester', description: 'Send REST requests with custom headers, query parameters, and bodies, and inspect status, timing, and response.' },
   '/tools/regex-builder': { title: 'Regex Builder and Tester', description: 'Build and test regular expressions with live matches, capture groups, replace, and a cheatsheet.' },
   '/tools/json-validator': { title: 'JSON Validator', description: 'Validate, format, and minify JSON in the browser.' },
